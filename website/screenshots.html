@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Screenshots — Zocrates, an Agentic Research Assistant for Zotero</title>
+  <meta name="description" content="A visual tour of Zocrates: agentic library search, verifiable citations, PDF reader context pills, online literature discovery, the paper relations network, and more." />
+  <meta name="author" content="Alex Plakantonakis" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#0f172a" />
+
+  <link rel="canonical" href="https://alexplaka.github.io/Zocrates/screenshots.html" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Zocrates" />
+  <meta property="og:url" content="https://alexplaka.github.io/Zocrates/screenshots.html" />
+  <meta property="og:title" content="Zocrates Screenshots — A Visual Tour" />
+  <meta property="og:description" content="A visual tour of Zocrates: agentic library search, verifiable citations, reader context pills, online discovery, and the paper relations network." />
+  <meta property="og:image" content="https://alexplaka.github.io/Zocrates/assets/screenshots/network_graph_and_sidebar.png" />
+  <meta property="og:locale" content="en_US" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://alexplaka.github.io/Zocrates/screenshots.html" />
+  <meta name="twitter:title" content="Zocrates Screenshots — A Visual Tour" />
+  <meta name="twitter:description" content="A visual tour of Zocrates: agentic library search, verifiable citations, reader context pills, online discovery, and the paper relations network." />
+  <meta name="twitter:image" content="https://alexplaka.github.io/Zocrates/assets/screenshots/network_graph_and_sidebar.png" />
+
+  <link rel="icon" type="image/png" href="assets/Zocrates-logo.png" />
+  <link rel="apple-touch-icon" href="assets/Zocrates-logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="screenshots.css" />
+</head>
+<body data-theme="slate">
+  <script>
+    /* Restore the visitor's theme before first paint to avoid a flash */
+    try {
+      var t = localStorage.getItem('zocrates-site-theme');
+      if (t) document.body.setAttribute('data-theme', t);
+    } catch (e) {}
+  </script>
+
+  <!-- Ambient Glow Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+
+  <!-- ====================================================================
+       HEADER
+       ==================================================================== -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="index.html" class="brand-link">
+        <img src="assets/Zocrates-logo.png" alt="Zocrates Logo" class="brand-logo" />
+        <div class="brand-text-col">
+          <span class="brand-title">Zocrates</span>
+          <span class="brand-subtitle">Screenshots</span>
+        </div>
+      </a>
+
+      <nav aria-label="Main Navigation">
+        <ul class="nav-links">
+          <li><a href="index.html#installation">Install</a></li>
+          <li><a href="docs/" target="_blank" rel="noopener noreferrer">Documentation ↗</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="https://github.com/alexplaka/Zocrates" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Get on GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ====================================================================
+         GALLERY HERO
+         ==================================================================== -->
+    <section class="gallery-hero">
+      <div class="container">
+        <div class="eyebrow-banner">
+          <span class="eyebrow-dot"></span>
+          <span>Every feature below can run 100% locally inside Zocrates.</span>
+        </div>
+        <h1>A Visual Tour of <span class="gradient-text">Zocrates</span></h1>
+        <p>
+          Click any screenshot to view it full size. From agentic literature search and verifiable
+          citations to in-reader context crops and the paper relations network, this is what
+          Zocrates looks like in action.
+        </p>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         FILTERS + MASONRY GALLERY
+         ==================================================================== -->
+    <div class="container">
+      <div class="gallery-filters" role="group" aria-label="Filter screenshots by feature area">
+        <button type="button" class="gallery-filter-btn active" data-filter="all">All</button>
+        <button type="button" class="gallery-filter-btn" data-filter="chat">Chat &amp; Attribution</button>
+        <button type="button" class="gallery-filter-btn" data-filter="reader">Reader Context</button>
+        <button type="button" class="gallery-filter-btn" data-filter="discovery">Online Discovery</button>
+        <button type="button" class="gallery-filter-btn" data-filter="graph">Relations Network</button>
+        <button type="button" class="gallery-filter-btn" data-filter="library">Library &amp; Settings</button>
+      </div>
+
+      <div class="gallery-masonry" id="gallery-grid">
+        <figure class="gallery-item" data-category="graph">
+          <img src="assets/screenshots/network_graph_and_sidebar.png" alt="Paper Relations Network visualizer alongside the Zocrates sidebar" width="1920" height="1080" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Paper Relations Network</span>
+            <span class="shot-desc">The fully local Canvas 2D network visualizer with clustered topical neighborhoods, rendered next to the Zocrates sidebar.</span>
+            <span class="shot-tag">Relations Network</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="graph">
+          <img src="assets/screenshots/paper_connections.png" alt="Paper connections inspector showing related literature for a paper" width="1266" height="998" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Paper Connections Inspector</span>
+            <span class="shot-desc">Evidence-gated relations with keyphrases and Zotero ground truth, surfaced per paper and traversable via the agent's <code>get_related_items</code> tool.</span>
+            <span class="shot-tag">Relations Network</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="reader">
+          <img src="assets/screenshots/add_area_to_context.png" alt="Right-click context menu adding an area annotation crop to the chat context" width="1278" height="864" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Area Snippet → Chat Context</span>
+            <span class="shot-desc">Right-click any area-selected figure, table, or equation in Zotero's PDF Reader to send a high-resolution area crop straight into the agent's context.</span>
+            <span class="shot-tag">Reader Context</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="reader">
+          <img src="assets/screenshots/add_text_to_context.png" alt="Right-click context menu adding a text selection to the chat context" width="1278" height="609" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Text Excerpt → Chat Context</span>
+            <span class="shot-desc">Selected passages become focal context pills with paper, author, and page metadata attached automatically.</span>
+            <span class="shot-tag">Reader Context</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/citation_pill_pop_up.png" alt="Citation pill with an evidence peek popover showing section breadcrumbs and support probability" width="774" height="514" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Evidence Peek Popover</span>
+            <span class="shot-desc">Click any citation pill for exact section breadcrumbs, calibrated support probability, and supporting text.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/claim_verification_inspector.png" alt="Claim Verification Inspector window with claim probabilities and verdicts" width="1350" height="858" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Claim Verification Inspector</span>
+            <span class="shot-desc">An exhaustive per-claim audit: evaluated passage, calibrated support probability, and verdict for every citation.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/cited_sources.png" alt="Two-tier Cited Sources section with clickable source links" width="631" height="213" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Two-Tier Cited Sources</span>
+            <span class="shot-desc">Every directly cited paper in Cited Sources, and every paper consulted during retrieval in Other Considered Sources — zero silently dropped sources.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="discovery">
+          <img src="assets/screenshots/online_search_candidate_papers.png" alt="Online literature discovery candidate cards with import checkboxes" width="639" height="975" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Online Literature Discovery</span>
+            <span class="shot-desc">Novel candidate papers from OpenAlex, Crossref, and Unpaywall with one-click staging and import into your library.</span>
+            <span class="shot-tag">Online Discovery</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/detailed_agent_execution_trace.png" alt="Detailed agent execution trace showing retrieval steps" width="985" height="684" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Agentic Execution Trace</span>
+            <span class="shot-desc">Follow the multi-step retrieval pipeline live: search &amp; retrieval, paper section navigation and reading, hopping along the paper-relations graph, and response synthesis based on the collected evidence as they happen.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/response_with_figure.png" alt="Chat response rendering an embedded academic figure" width="639" height="972" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Grounded Responses with Figures</span>
+            <span class="shot-desc">Syntheses cite exact sources and can embed retrieved figures directly from your converted papers.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="chat">
+          <img src="assets/screenshots/mermaid_diagram.png" alt="Rendered Mermaid concept map inside a chat response" width="639" height="972" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Mermaid Concept Maps</span>
+            <span class="shot-desc">Workflows, taxonomies, and concept maps rendered natively in chat — fully offline, with one-click code view.</span>
+            <span class="shot-tag">Chat &amp; Attribution</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/zocrates_settings.png" alt="Zocrates settings pane in Zotero preferences" width="803" height="1076" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Zocrates Settings</span>
+            <span class="shot-desc">Models, themes, conversion engines, retention, and privacy controls — all configurable from Zotero Preferences.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/manual_batch_conversion.png" alt="Manual and batch document conversion menu" width="973" height="631" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Manual &amp; Batch Conversion</span>
+            <span class="shot-desc">Convert PDFs, HTML, Markdown, and notes to Open Knowledge Format Markdown with a selectable converter mode.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/item_pane_entry.png" alt="Zocrates engine row in the Zotero item pane" width="363" height="726" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Item Pane Integration</span>
+            <span class="shot-desc">Conversion status, engine, and recorded quality mode surfaced directly on each library item in Zotero's Item Pane.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/notifications.png" alt="Zocrates notification stack" width="639" height="1006" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Notifications</span>
+            <span class="shot-desc">Real-time progress and completion notices for indexing, conversions, and imports.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/sessions_drawer.png" alt="Sessions drawer listing saved chat sessions" width="639" height="968" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Session Drawer</span>
+            <span class="shot-desc">Persistent, resumable research sessions backed by local SQLite. Rewind, edit, and continue any conversation.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="library">
+          <img src="assets/screenshots/more_options_menu.png" alt="More options menu with library tools" width="636" height="362" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Library Tools Menu</span>
+            <span class="shot-desc">Index updates, settings, and other options grouped in a compact menu.</span>
+            <span class="shot-tag">Library &amp; Settings</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="reader">
+          <img src="assets/screenshots/select_papers_to_context_chips.png" alt="Selecting papers in the Zotero library to attach them as context chips" width="1712" height="975" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Papers → Context Chips</span>
+            <span class="shot-desc">Multi-select items in the Zotero library pane to attach them as context chips for grounding Zocrates' next response.</span>
+            <span class="shot-tag">Reader Context</span>
+          </figcaption>
+        </figure>
+
+        <figure class="gallery-item" data-category="reader">
+          <img src="assets/screenshots/context_scope.png" alt="Context scope chips above the chat input" width="622" height="286" loading="lazy" />
+          <figcaption>
+            <span class="shot-title">Context Scope &amp; Chips</span>
+            <span class="shot-desc">Scope the agent to a collection or the whole library, and attach selected papers as context chips.</span>
+            <span class="shot-tag">Reader Context</span>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </main>
+
+  <!-- ====================================================================
+       FOOTER
+       ==================================================================== -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <a href="index.html" class="brand-link" style="margin-bottom:0.75rem;">
+            <img src="assets/Zocrates-logo.png" alt="Zocrates Logo" class="brand-logo" />
+            <span class="brand-title">Zocrates</span>
+          </a>
+          <p style="max-width: 360px; color: var(--text-muted);">
+            An Agentic Research Assistant for Zotero. Local-first, verifiable, and built for serious scholarly inquiry.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Explore</h4>
+          <ul>
+            <li><a href="index.html">Back to Overview</a></li>
+            <li><a href="index.html#modes">Workflows</a></li>
+            <li><a href="index.html#capabilities">Academic Rigor</a></li>
+            <li><a href="index.html#installation">Zotero Plugin Installation</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <ul>
+            <li><a href="docs/" target="_blank" rel="noopener noreferrer">Online Documentation ↗</a></li>
+            <li><a href="https://github.com/alexplaka/Zocrates" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>© 2026 Zocrates Project • Licensed under AGPL-3.0</span>
+        <span>Designed for Zotero 10+</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Floating Theme Switcher Dock (shared chrome, see app.js on index.html) -->
+  <aside class="floating-theme-dock" id="floating-theme-dock" aria-label="Theme Switcher">
+    <button type="button" id="theme-dock-trigger" class="theme-dock-btn" aria-haspopup="true" aria-expanded="false" title="Switch Theme">
+      <span class="theme-dock-icon" aria-hidden="true">🎨</span>
+      <span id="theme-dock-current" class="theme-dock-current">Slate</span>
+      <span class="theme-dock-arrow" aria-hidden="true">▾</span>
+    </button>
+    <div id="theme-menu-popover" class="theme-menu-popover" role="menu" aria-label="Select Zocrates Theme">
+      <div class="theme-menu-header">Theme Preview</div>
+      <button type="button" class="theme-menu-item active" data-theme="slate" role="menuitem">
+        <span class="theme-dot" style="background:#6366f1;"></span>
+        <span class="theme-name">Slate (Default)</span>
+        <span class="theme-check">✓</span>
+      </button>
+      <button type="button" class="theme-menu-item" data-theme="amoled" role="menuitem">
+        <span class="theme-dot" style="background:#000000; border:1px solid #475569;"></span>
+        <span class="theme-name">AMOLED</span>
+        <span class="theme-check">✓</span>
+      </button>
+      <button type="button" class="theme-menu-item" data-theme="zotero-dark" role="menuitem">
+        <span class="theme-dot" style="background:#22252a;"></span>
+        <span class="theme-name">Zotero Dark</span>
+        <span class="theme-check">✓</span>
+      </button>
+      <button type="button" class="theme-menu-item" data-theme="zotero-light" role="menuitem">
+        <span class="theme-dot" style="background:#ffffff; border:1px solid #cbd5e1;"></span>
+        <span class="theme-name">Zotero Light</span>
+        <span class="theme-check">✓</span>
+      </button>
+      <button type="button" class="theme-menu-item" data-theme="sepia" role="menuitem">
+        <span class="theme-dot" style="background:#704214;"></span>
+        <span class="theme-name">Sepia</span>
+        <span class="theme-check">✓</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot viewer" aria-hidden="true">
+    <button type="button" class="lightbox-btn close" id="lightbox-close" aria-label="Close viewer">✕</button>
+    <button type="button" class="lightbox-btn prev" id="lightbox-prev" aria-label="Previous screenshot">‹</button>
+    <button type="button" class="lightbox-btn next" id="lightbox-next" aria-label="Next screenshot">›</button>
+    <figure class="lightbox-figure">
+      <img id="lightbox-img" src="" alt="" />
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* ----------------------------------------------------------------
+         Theme switcher (mirrors app.js, kept minimal for this page)
+         ---------------------------------------------------------------- */
+      var THEME_NAMES = {
+        'slate': 'Slate',
+        'amoled': 'AMOLED',
+        'zotero-dark': 'Zotero Dark',
+        'zotero-light': 'Zotero Light',
+        'sepia': 'Sepia'
+      };
+
+      function safeGetTheme() {
+        try { return localStorage.getItem('zocrates-site-theme') || 'slate'; }
+        catch (e) { return 'slate'; }
+      }
+
+      function safeSetTheme(key) {
+        try { localStorage.setItem('zocrates-site-theme', key); } catch (e) {}
+      }
+
+      var themeDockTrigger = document.getElementById('theme-dock-trigger');
+      var themeDockCurrent = document.getElementById('theme-dock-current');
+      var themeMenuPopover = document.getElementById('theme-menu-popover');
+      var themeMenuItems = document.querySelectorAll('.theme-menu-item');
+
+      function applyTheme(themeKey) {
+        var key = THEME_NAMES[themeKey] ? themeKey : 'slate';
+        document.body.setAttribute('data-theme', key);
+        safeSetTheme(key);
+        if (themeDockCurrent) themeDockCurrent.textContent = THEME_NAMES[key] || 'Slate';
+        themeMenuItems.forEach(function (item) {
+          item.classList.toggle('active', item.dataset.theme === key);
+        });
+      }
+
+      applyTheme(safeGetTheme());
+
+      if (themeDockTrigger && themeMenuPopover) {
+        themeDockTrigger.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var isOpen = themeMenuPopover.classList.toggle('open');
+          themeDockTrigger.setAttribute('aria-expanded', String(isOpen));
+        });
+
+        themeMenuItems.forEach(function (item) {
+          item.addEventListener('click', function (e) {
+            e.stopPropagation();
+            applyTheme(item.dataset.theme);
+            themeMenuPopover.classList.remove('open');
+            themeDockTrigger.setAttribute('aria-expanded', 'false');
+          });
+        });
+
+        document.addEventListener('click', function (e) {
+          if (!themeMenuPopover.contains(e.target) && !themeDockTrigger.contains(e.target)) {
+            themeMenuPopover.classList.remove('open');
+            themeDockTrigger.setAttribute('aria-expanded', 'false');
+          }
+        });
+
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && themeMenuPopover.classList.contains('open')) {
+            themeMenuPopover.classList.remove('open');
+            themeDockTrigger.setAttribute('aria-expanded', 'false');
+            themeDockTrigger.focus();
+          }
+        });
+      }
+
+      /* ----------------------------------------------------------------
+         Category filters
+         ---------------------------------------------------------------- */
+      var filterButtons = document.querySelectorAll('.gallery-filter-btn');
+      var galleryItems = document.querySelectorAll('.gallery-item');
+
+      filterButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          filterButtons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          var filter = btn.dataset.filter;
+          galleryItems.forEach(function (item) {
+            item.classList.toggle('hidden', filter !== 'all' && item.dataset.category !== filter);
+          });
+        });
+      });
+
+      /* ----------------------------------------------------------------
+         Lightbox with keyboard navigation
+         ---------------------------------------------------------------- */
+      var lightbox = document.getElementById('lightbox');
+      var lightboxImg = document.getElementById('lightbox-img');
+      var lightboxCaption = document.getElementById('lightbox-caption');
+      var lightboxClose = document.getElementById('lightbox-close');
+      var lightboxPrev = document.getElementById('lightbox-prev');
+      var lightboxNext = document.getElementById('lightbox-next');
+      var visibleItems = [];
+      var currentIndex = -1;
+
+      function refreshVisibleItems() {
+        visibleItems = Array.prototype.filter.call(galleryItems, function (item) {
+          return !item.classList.contains('hidden');
+        });
+      }
+
+      function showAt(index) {
+        if (!visibleItems.length) return;
+        currentIndex = ((index % visibleItems.length) + visibleItems.length) % visibleItems.length;
+        var item = visibleItems[currentIndex];
+        var img = item.querySelector('img');
+        var title = item.querySelector('.shot-title');
+        var desc = item.querySelector('.shot-desc');
+        lightboxImg.src = img.src;
+        lightboxImg.alt = img.alt;
+        lightboxCaption.innerHTML = '';
+        var strong = document.createElement('strong');
+        strong.textContent = title ? title.textContent : '';
+        lightboxCaption.appendChild(strong);
+        if (desc && desc.textContent) {
+          lightboxCaption.appendChild(document.createTextNode(' — ' + desc.textContent));
+        }
+        var count = document.createElement('span');
+        count.className = 'lightbox-count';
+        count.textContent = (currentIndex + 1) + ' / ' + visibleItems.length;
+        lightboxCaption.appendChild(count);
+        lightbox.classList.add('open');
+        lightbox.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+      }
+
+      function closeLightbox() {
+        lightbox.classList.remove('open');
+        lightbox.setAttribute('aria-hidden', 'true');
+        lightboxImg.src = '';
+        document.body.style.overflow = '';
+        currentIndex = -1;
+      }
+
+      galleryItems.forEach(function (item) {
+        item.addEventListener('click', function () {
+          refreshVisibleItems();
+          showAt(visibleItems.indexOf(item));
+        });
+      });
+
+      lightboxClose.addEventListener('click', closeLightbox);
+      lightboxPrev.addEventListener('click', function () { showAt(currentIndex - 1); });
+      lightboxNext.addEventListener('click', function () { showAt(currentIndex + 1); });
+
+      lightbox.addEventListener('click', function (e) {
+        if (e.target === lightbox) closeLightbox();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (!lightbox.classList.contains('open')) return;
+        if (e.key === 'Escape') closeLightbox();
+        else if (e.key === 'ArrowLeft') showAt(currentIndex - 1);
+        else if (e.key === 'ArrowRight') showAt(currentIndex + 1);
+      });
+    })();
+  </script>
+</body>
+</html>
