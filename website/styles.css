@@ -506,6 +506,31 @@ a {
   border-radius: 8px;
 }
 
+/* Two-line button variant (e.g. nav "Get on GitHub" + release version) */
+.btn .btn-line-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.25;
+}
+
+.btn .btn-line-sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.66rem;
+  font-weight: 500;
+  opacity: 0.85;
+  letter-spacing: 0.02em;
+}
+
+/* Inline version tag inside a button label (e.g. "Download vX.Y.Z Release") */
+.btn .btn-version-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.9em;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
 /* ---- Hero Section ---- */
 .hero-section {
   padding: 4.5rem 0 3.5rem;
