@@ -12173,7 +12173,7 @@ if (aboutAdvancedSettingsBtn) {
       rows: [
         { label: "Overview", value: "Advanced settings (per-agent models, thinking effort levels, and custom endpoints) can be customized in zocrates_config.json and take effect the next time a message is sent." },
         { label: "Config Location", value: configPath, valueStyle: "font-family: monospace; word-break: break-all; font-size: 11px;" },
-        { label: "Caution", value: "⚠️ Warning: Manually editing zocrates_config.json requires strict JSON syntax. Invalid JSON or unsupported keys will prevent configuration from loading properly. Always make a backup before editing.", valueStyle: "color: #f59e0b; font-weight: 500;" },
+        { label: "⚠️ Warning", value: "Manually editing zocrates_config.json requires strict JSON syntax. Invalid JSON or unsupported keys will prevent configuration from loading properly. Always make a backup before editing.", valueStyle: "color: #f59e0b; font-weight: 500;" },
         btnRow
       ]
     });
