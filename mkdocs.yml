@@ -82,6 +82,7 @@ nav:
   - User Guides:
       - "Why Zocrates: A Guide for Scholars": guides/why-zocrates.md
       - Local MCP Server Client Setup: guides/mcp-server-setup.md
+      - Advanced Settings Reference (zocrates_config.json): guides/advanced-settings.md
   - API Reference: reference/
 
 extra_javascript:
