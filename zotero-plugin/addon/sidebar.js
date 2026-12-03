@@ -14079,6 +14079,15 @@ function appendWelcomeMessage() {
     null,
     "Zocrates"
   );
+
+  // Low-key AI-mistakes disclaimer: shown once per empty/new session load,
+  // never persisted as a message and absent from ongoing conversations.
+  if (chatMessages) {
+    const disclaimer = document.createElement("div");
+    disclaimer.className = "welcome-disclaimer";
+    disclaimer.textContent = "Reminder: Zocrates' output is AI-generated and can include mistakes or ungrounded facts. Although every effort is made to minimize such occurrences, they are impossible to fully eliminate given the current state of generative AI. Zocrates provides tools to verify important claims and citations (per-claim evidence support probability, inspection of the supporting source text, and sentence-level attributions).";
+    chatMessages.appendChild(disclaimer);
+  }
 }
 
 async function deleteSession(sessionId) {

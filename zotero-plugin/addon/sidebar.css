@@ -1536,6 +1536,18 @@ body[data-theme="sepia"] .message-wrapper.assistant {
   background-color: #f9f4e8;
 }
 
+/* Low-key AI-mistakes disclaimer shown under the welcome message in empty
+ * sessions only (never persisted as a message, hidden once chatting). */
+.welcome-disclaimer {
+  align-self: stretch;
+  margin: 10px 4px 0;
+  padding: 0 14px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  user-select: none;
+}
+
 .message-header {
   display: flex;
   align-items: center;
