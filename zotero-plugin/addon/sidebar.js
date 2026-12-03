@@ -166,6 +166,7 @@ const aboutHardwareBtn = document.getElementById("about-hardware-btn");
 const aboutAdvancedSettingsBtn = document.getElementById("about-advanced-settings-btn");
 const aboutInfoBtn = document.getElementById("about-info-btn");
 const aboutReportIssueBtn = document.getElementById("about-report-issue-btn");
+const aboutDiscussionsBtn = document.getElementById("about-discussions-btn");
 
 const AGENT_DISPLAY_NAMES = {
   "coordinator_agent": "Zocrates",
@@ -12223,7 +12224,7 @@ if (aboutInfoBtn) {
     modal.show({
       window,
       title: "Zocrates Info",
-      subtitle: "Zocrates AI Research Assistant for Zotero",
+      subtitle: "Zocrates: Agentic AI Research Assistant for Zotero",
       rows: [
         { label: "Plugin Version", value: pluginVersion },
         { label: "Zotero Version", value: zoteroVersion },
@@ -12818,6 +12819,16 @@ if (aboutReportIssueBtn) {
     openDiagnosticReportModal({
       sessionId: currentSessionId || resolveActiveSessionId() || null,
     });
+  });
+}
+
+if (aboutDiscussionsBtn) {
+  aboutDiscussionsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (moreActionsDropdown) moreActionsDropdown.classList.add("hidden");
+    hideAllFlyoutSubmenus();
+
+    launchExternalUrl("https://github.com/alexplaka/Zocrates/discussions");
   });
 }
 
