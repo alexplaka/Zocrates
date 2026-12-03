@@ -12156,7 +12156,15 @@ if (aboutAdvancedSettingsBtn) {
         console.warn("Zocrates: Error revealing config file:", err);
       }
     });
+    const guideBtn = document.createElement("button");
+    guideBtn.textContent = "Open Settings Guide";
+    guideBtn.style.cssText = "margin-left: 8px; padding: 6px 14px; font-size: 12px; font-weight: 600; cursor: pointer; border-radius: 5px; border: 1px solid var(--zotero-accent-color, #6366f1); background: transparent; color: var(--zotero-accent-color, #6366f1);";
+    guideBtn.addEventListener("click", () => {
+      launchExternalUrl("https://alexplaka.github.io/Zocrates/docs/guides/advanced-settings/");
+    });
+
     btnRow.appendChild(revealBtn);
+    btnRow.appendChild(guideBtn);
 
     modal.show({
       window,
