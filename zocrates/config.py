@@ -1647,7 +1647,7 @@ def get_vlm_max_images_per_doc(
 
     Checks ``VLM_MAX_IMAGES_PER_DOC`` environment variable first;
     if unset, falls back to ``vlm_max_images_per_doc`` in ``zocrates_config.json``
-    (defaulting to ``20``).
+    (defaulting to ``100``).
 
     Args:
         zotero_data_dir: Path to the Zotero data directory.
