@@ -1658,7 +1658,7 @@ function initZocratesPreferences() {
   // backends' typical naming; the input itself stays blank on provider
   // switches — an empty model resolves through the backend fallback chain.
   const LOCAL_MODEL_PLACEHOLDERS = {
-    ollama: "e.g. llama3.1:8b",
+    ollama: "e.g. gemma4:12b",
     vllm: "e.g. Qwen/Qwen3-8B",
     openai_compatible: "e.g. gpt-4o-mini",
   };

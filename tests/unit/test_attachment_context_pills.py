@@ -412,12 +412,12 @@ async def test_process_request_snippets_ollama_text_only_model_immediate_notice(
         )
     ]
 
-    parts, text, notices = await _process_request_snippets(snips, "ollama/llama3.1:8b", None)
+    parts, text, notices = await _process_request_snippets(snips, "ollama/mistral:7b", None)
     assert parts == []
     assert len(notices) == 1
-    assert notices[0]["notice"] == "Image area attached, but active model (ollama/llama3.1:8b) is text-only. The agent has been notified."
+    assert notices[0]["notice"] == "Image area attached, but active model (ollama/mistral:7b) is text-only. The agent has been notified."
     assert '<image_snippet paper="Ollama Text Only" page="3" key="">' in text
-    assert "[Attached image area: untranscribed image on page 3. The active coordinator model (ollama/llama3.1:8b) does not support vision/image inputs. If needed, inspect the surrounding document text or section via retrieval tools.]" in text
+    assert "[Attached image area: untranscribed image on page 3. The active coordinator model (ollama/mistral:7b) does not support vision/image inputs. If needed, inspect the surrounding document text or section via retrieval tools.]" in text
 
 
 @pytest.mark.asyncio

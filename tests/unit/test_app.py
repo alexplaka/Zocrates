@@ -160,7 +160,7 @@ def test_set_agent_models_config_propagation(tmp_path):
                 "thinking_level": "medium",
             },
             "library_search": {
-                "model": "ollama/llama3.1:8b",
+                "model": "ollama/gemma4:12b",
                 "thinking_level": "low",
             },
             "library_synthesizer": {
@@ -176,7 +176,7 @@ def test_set_agent_models_config_propagation(tmp_path):
     assert coordinator_agent.generate_content_config.thinking_config.thinking_level.name.lower() == "medium"
 
     search_sub = coordinator_agent._subagents["library_search"]
-    assert search_sub.model.model == "ollama_chat/llama3.1:8b"
+    assert search_sub.model.model == "ollama_chat/gemma4:12b"
     assert search_sub.generate_content_config.thinking_config.thinking_level.name.lower() == "low"
 
     synth_sub = coordinator_agent._subagents["library_synthesizer"]

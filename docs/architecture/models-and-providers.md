@@ -102,7 +102,7 @@ graph TD
   * Model names in configuration and UI are stored as bare, provider-agnostic slugs (e.g., `"google/gemini-flash"`, `"llama3"`).
   * Provider runtime prefixes (`openrouter/`, `ollama_chat/`, `openai/`) are deterministically attached by `_resolve_model_name()`.
   * For Ollama, bare slugs or slugs prefixed with `ollama/` are normalized internally to `ollama_chat/<slug>` to ensure native execution over Ollama's `/api/chat` endpoint.
-  * If a user switches from OpenRouter to Ollama without selecting a local model, cross-provider mismatch detection catches the slash-containing slug and automatically falls back to `PROVIDER_DEFAULT_MODELS["ollama"]` (`llama3.1:8b`).
+  * If a user switches from OpenRouter to Ollama without selecting a local model, cross-provider mismatch detection catches the slash-containing slug and automatically falls back to `PROVIDER_DEFAULT_MODELS["ollama"]` (`gemma4:12b`).
 
 ### 2.3 Single Source of Truth ("No Secret Config Options")
 

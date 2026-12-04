@@ -450,7 +450,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "openrouter_llm": "openrouter/~z-ai/glm-flash-latest",
     "openrouter": "openrouter/~z-ai/glm-flash-latest",
-    "ollama": "llama3.1:8b",
+    "ollama": "gemma4:12b",
     "vllm": "default",
     "openai_compatible": "default",
 }

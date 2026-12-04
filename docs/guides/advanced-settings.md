@@ -39,7 +39,7 @@ automatically. Changing this requires a backend restart.
 - **Default**: `"openrouter/~z-ai/glm-flash-latest"`
 
 The main chat/synthesis model identifier. With OpenRouter, use the `openrouter/<vendor>/<model>` slug form;
-local providers accept their native model names (e.g. `llama3.1:8b` for Ollama). Each provider has a fallback
+local providers accept their native model names (e.g. `gemma4:12b` for Ollama). Each provider has a fallback
 default (`PROVIDER_DEFAULT_MODELS`) applied if this is empty.
 
 ### `llm_base_url`

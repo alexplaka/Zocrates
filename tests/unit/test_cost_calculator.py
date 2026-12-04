@@ -71,7 +71,7 @@ def test_free_and_local_models():
         "nvidia/nemotron-3.5-lightning:free",
         "google/gemini-2.0-flash:free",
         "deepseek/deepseek-r1:FREE",
-        "ollama/llama3.1:8b",
+        "ollama/gemma4:12b",
         "ollama_chat/qwen2.5",
         "ollama_chat/lfm2.5-thinking:1.2b",
         "vllm/mistral-7b-instruct",

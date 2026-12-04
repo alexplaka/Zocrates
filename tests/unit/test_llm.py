@@ -82,7 +82,7 @@ def test_get_llm_model_ollama_mismatch_fallback(tmp_path):
         "llm_model": "google/gemini-3.8-flash",
     }, tmp_path)
     model = get_llm_model(tmp_path)
-    assert model.model == "ollama_chat/llama3.1:8b"
+    assert model.model == "ollama_chat/gemma4:12b"
 
 
 def test_get_llm_model_temperature_none_omitted(tmp_path):
@@ -310,13 +310,13 @@ def test_build_agent_llm_precedence(tmp_path):
     # Agent config overrides provider, model, temperature, max_tokens
     agent_cfg = {
         "provider": "ollama",
-        "model": "llama3.1:8b",
+        "model": "gemma4:12b",
         "temperature": 0.1,
         "max_tokens": 2048,
     }
 
     agent_llm = build_agent_llm(agent_cfg, global_cfg=global_cfg)
-    assert agent_llm.model == "ollama_chat/llama3.1:8b"
+    assert agent_llm.model == "ollama_chat/gemma4:12b"
     assert getattr(agent_llm, "_additional_args", {}).get("temperature") == 0.1
     assert getattr(agent_llm, "_additional_args", {}).get("max_tokens") == 2048
 
@@ -343,7 +343,7 @@ def test_override_agent_models_pinning_and_inheritance(tmp_path):
                 "thinking_level": "medium",
             },
             "library_search": {
-                "model": "ollama/llama3.1:8b",
+                "model": "ollama/gemma4:12b",
                 "thinking_level": "minimal",
             },
             "library_synthesizer": {
@@ -363,9 +363,9 @@ def test_override_agent_models_pinning_and_inheritance(tmp_path):
     assert coord_conf is not None
     assert coord_conf.thinking_config.thinking_level.name.lower() == "medium"
 
-    # Search subagent is pinned to ollama/llama3.1:8b, thinking_level='minimal'
+    # Search subagent is pinned to ollama/gemma4:12b, thinking_level='minimal'
     search_subagent = coordinator_agent._subagents["library_search"]
-    assert search_subagent.model.model == "ollama_chat/llama3.1:8b"
+    assert search_subagent.model.model == "ollama_chat/gemma4:12b"
     search_conf = search_subagent.generate_content_config
     assert search_conf is not None
     assert search_conf.thinking_config.thinking_level.name.lower() == "minimal"
@@ -387,7 +387,7 @@ def test_dynamic_model_inheritance_hot_swap(tmp_path):
         "llm_model": "google/gemini-3.8-flash",
         "override_agent_models": {
             "library_search": {
-                "model": "ollama/llama3.1:8b",
+                "model": "ollama/gemma4:12b",
             }
         },
     }
@@ -395,7 +395,7 @@ def test_dynamic_model_inheritance_hot_swap(tmp_path):
     set_agent_models(zotero_data_dir=tmp_path)
 
     assert coordinator_agent.model.model == "openrouter/google/gemini-3.8-flash"
-    assert coordinator_agent._subagents["library_search"].model.model == "ollama_chat/llama3.1:8b"
+    assert coordinator_agent._subagents["library_search"].model.model == "ollama_chat/gemma4:12b"
     assert coordinator_agent._subagents["library_synthesizer"].model.model == "openrouter/google/gemini-3.8-flash"
 
     # Update global model in config
@@ -405,7 +405,7 @@ def test_dynamic_model_inheritance_hot_swap(tmp_path):
     # Coordinator updates to the new global model; search stays pinned to its
     # override and the synthesizer inherits the new global model (Pass 1 hardening)
     assert coordinator_agent.model.model == "openrouter/qwen/qwen-2.5-72b-instruct"
-    assert coordinator_agent._subagents["library_search"].model.model == "ollama_chat/llama3.1:8b"
+    assert coordinator_agent._subagents["library_search"].model.model == "ollama_chat/gemma4:12b"
     assert (
         coordinator_agent._subagents["library_synthesizer"].model.model
         == "openrouter/qwen/qwen-2.5-72b-instruct"
@@ -568,7 +568,7 @@ def test_resolve_model_name_ollama(caplog):
     from zocrates.llm import _resolve_model_name
 
     # Strips ollama/ prefix and wraps with ollama_chat/
-    assert _resolve_model_name("ollama/llama3.1:8b", "ollama") == "ollama_chat/llama3.1:8b"
+    assert _resolve_model_name("ollama/gemma4:12b", "ollama") == "ollama_chat/gemma4:12b"
     # Preserves ollama_chat/ prefix
     assert (
         _resolve_model_name("ollama_chat/lfm2.5-thinking:1.2b", "ollama")
@@ -580,13 +580,13 @@ def test_resolve_model_name_ollama(caplog):
     # Known remote provider prefixes fall back to Ollama default with warning
     with caplog.at_level(logging.WARNING):
         res = _resolve_model_name("google/gemini-2.5-flash", "ollama")
-        assert res == "ollama_chat/llama3.1:8b"
+        assert res == "ollama_chat/gemma4:12b"
         assert "remote provider model" in caplog.text
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         res2 = _resolve_model_name("openrouter/deepseek/deepseek-chat", "ollama")
-        assert res2 == "ollama_chat/llama3.1:8b"
+        assert res2 == "ollama_chat/gemma4:12b"
         assert "remote provider model" in caplog.text
 
     # Community and HuggingFace models with slashes are preserved
@@ -649,20 +649,20 @@ def test_build_agent_llm_ollama_num_ctx_and_drop_params():
     from zocrates.llm import build_agent_llm
 
     # Default ollama_num_ctx (16384) passed as top-level kwarg
-    llm = build_agent_llm({"provider": "ollama", "model": "llama3.1:8b"}, global_cfg={})
+    llm = build_agent_llm({"provider": "ollama", "model": "gemma4:12b"}, global_cfg={})
     assert getattr(llm, "_additional_args", {}).get("num_ctx") == 16384
     assert getattr(llm, "_additional_args", {}).get("drop_params") is True
 
     # Overridden via global config ollama_num_ctx
     llm2 = build_agent_llm(
-        {"provider": "ollama", "model": "llama3.1:8b"},
+        {"provider": "ollama", "model": "gemma4:12b"},
         global_cfg={"ollama_num_ctx": 8192},
     )
     assert getattr(llm2, "_additional_args", {}).get("num_ctx") == 8192
 
     # Overridden via extra_options num_ctx
     llm3 = build_agent_llm(
-        {"provider": "ollama", "model": "llama3.1:8b", "extra_options": {"num_ctx": 32768}},
+        {"provider": "ollama", "model": "gemma4:12b", "extra_options": {"num_ctx": 32768}},
         global_cfg={},
     )
     assert getattr(llm3, "_additional_args", {}).get("num_ctx") == 32768
@@ -729,10 +729,10 @@ def test_get_agent_generate_content_config_ollama_thinking_gating():
 
     # 2. Non-thinking models by name (when offline/fallback)
     with patch("requests.get", side_effect=Exception("offline")), patch("requests.post", side_effect=Exception("offline")):
-        assert is_ollama_thinking_supported("ollama/llama3.1:8b") is False
+        assert is_ollama_thinking_supported("ollama/gemma4:12b") is False
         assert is_ollama_thinking_supported("mistral:7b") is False
 
-        cfg_non_thinking = get_agent_generate_content_config("low", model="ollama/llama3.1:8b")
+        cfg_non_thinking = get_agent_generate_content_config("low", model="ollama/gemma4:12b")
         assert cfg_non_thinking is not None
         assert "think" not in cfg_non_thinking.http_options.extra_body
 

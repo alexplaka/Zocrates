@@ -156,7 +156,7 @@ def _resolve_model_name(model_slug: str, provider: str) -> str:
             is_remote_prefix = any(model_name.startswith(p) for p in remote_prefixes)
             is_hf = model_name.startswith("hf.co/") or model_name.startswith("huggingface.co/")
             if is_remote_prefix and not is_hf:
-                default_ollama = PROVIDER_DEFAULT_MODELS.get("ollama", "llama3.1:8b")
+                default_ollama = PROVIDER_DEFAULT_MODELS.get("ollama", "gemma4:12b")
                 logger.warning(
                     "Model '%s' appears to be a remote provider model but provider is ollama; falling back to default '%s'",
                     model_name,
