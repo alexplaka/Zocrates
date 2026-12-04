@@ -316,6 +316,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 get_auth_token(data_path)
                 logger.info("Auto-initialized services from ZOTERO_DATA_DIR: %s", data_path)
 
+                # Surface stray dev/ops env variables that shadow config values (fail-open)
+                try:
+                    from zocrates.config import warn_env_config_overrides
+                    warn_env_config_overrides(data_path)
+                except Exception as env_warn_err:
+                    logger.debug("ENV override warning scan skipped: %s", env_warn_err)
+
                 # Run synchronous startup maintenance before runner traffic begins (fail-open)
                 try:
                     from zocrates.utils.session_maintenance import run_session_database_maintenance
@@ -1031,6 +1038,16 @@ async def register(request: RegisterRequest) -> dict:
 
         syncer = initialize_services(path)
         setup_file_logging(get_log_dir(path))
+
+        # Surface stray dev/ops env overrides on the attach path too (skip if
+        # lifespan already scanned after launching with ZOTERO_DATA_DIR set).
+        if not getattr(app.state, "zotero_data_dir", None):
+            try:
+                from zocrates.config import warn_env_config_overrides
+                warn_env_config_overrides(path)
+            except Exception as env_warn_err:
+                logger.debug("ENV override warning scan skipped: %s", env_warn_err)
+
         auth_file = path / "zocrates-data" / "backend.auth"
         if not auth_file.exists():
             _write_auth_sidecar(auth_file, get_auth_token())

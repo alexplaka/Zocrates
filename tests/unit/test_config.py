@@ -761,3 +761,94 @@ class TestCorpusDirectory:
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# Environment override diagnostics (warn_env_config_overrides)
+# ---------------------------------------------------------------------------
+class TestWarnEnvConfigOverrides:
+    """Tests for the startup env-override warning scanner."""
+
+    def _run(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], cfg: dict[str, Any] | None = None):
+        from zocrates.config import warn_env_config_overrides
+
+        for name in ("FORCE_CPU", "EMBEDDING_MODE", "DOCUMENT_CONVERTER_MODE",
+                     "DOCUMENT_CONVERTER_ID", "DOCUMENT_CONVERTER_DOCLING_MODE", "DOCLING_MODE",
+                     "CONVERSION_TIMEOUT_SECONDS", "DATALAB_NON_PDF_FALLBACK",
+                     "DATALAB_MERGE_CROSS_PAGE", "ENABLE_VLM_CAPTIONING",
+                     "VLM_CAPTIONING_PROVIDER", "VLM_CAPTIONING_MODEL",
+                     "VLM_CAPTIONING_BACKUP_MODEL", "VLM_CAPTIONING_LOCAL_MODEL",
+                     "VLM_MAX_IMAGES_PER_DOC", "VLM_TIMEOUT_SECONDS"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        return warn_env_config_overrides(cfg=cfg if cfg is not None else {})
+
+    def test_no_env_vars_set_emits_no_warnings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._run(monkeypatch, {}) == []
+
+    def test_matching_env_values_emit_no_warnings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        warnings = self._run(monkeypatch, {
+            "FORCE_CPU": "true",
+            "EMBEDDING_MODE": "cloud",
+            "VLM_MAX_IMAGES_PER_DOC": "7",
+        }, cfg={"force_cpu": True, "embedding_provider": "cloud", "vlm_max_images_per_doc": 7})
+        assert warnings == []
+
+    def test_differing_env_values_warn_with_config_label(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        warnings = self._run(monkeypatch, {"EMBEDDING_MODE": "cloud"},
+                             cfg={"embedding_provider": "local"})
+        assert warnings == ["ENV OVERRIDE: EMBEDDING_MODE=cloud (config: local)"]
+
+    def test_absent_config_key_uses_config_default_label(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        warnings = self._run(monkeypatch, {"VLM_MAX_IMAGES_PER_DOC": "3"}, cfg={})
+        assert warnings == ["ENV OVERRIDE: VLM_MAX_IMAGES_PER_DOC=3 (config default: 100)"]
+
+    def test_case_insensitive_bool_and_string_coercion(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # FORCE_CPU is compared case-insensitively as a bool; DOCUMENT_CONVERTER_MODE
+        # is a case-insensitive enum-like string. EMBEDDING_MODE / DOCUMENT_CONVERTER_ID
+        # are case-SENSITIVE (consumers compare exactly).
+        assert self._run(monkeypatch, {"FORCE_CPU": "TRUE"}, cfg={"force_cpu": True}) == []
+        assert self._run(monkeypatch, {"DOCUMENT_CONVERTER_MODE": "Local"}, cfg={"document_converter_mode": "local"}) == []
+        assert self._run(
+            monkeypatch, {"EMBEDDING_MODE": "CLOUD"}, cfg={"embedding_provider": "cloud"}) == \
+            ["ENV OVERRIDE: EMBEDDING_MODE=CLOUD (config: cloud)"]
+
+    def test_bool_on_off_aliases_accepted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._run(monkeypatch, {"DATALAB_MERGE_CROSS_PAGE": "on"},
+                         cfg={"datalab_merge_cross_page": True}) == []
+        assert self._run(monkeypatch, {"DATALAB_MERGE_CROSS_PAGE": "OFF"},
+                         cfg={"datalab_merge_cross_page": False}) == []
+
+    def test_invalid_values_reported_and_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        warnings = self._run(monkeypatch, {
+            "VLM_TIMEOUT_SECONDS": "soon",
+            "ENABLE_VLM_CAPTIONING": "definitely",
+        }, cfg={"vlm_timeout_seconds": 30, "enable_vlm_captioning": True})
+        assert len(warnings) == 2
+        assert any("VLM_TIMEOUT_SECONDS='soon' is not a valid int value; ignoring" in w for w in warnings)
+        assert any("ENABLE_VLM_CAPTIONING='definitely' is not a valid bool value; ignoring" in w for w in warnings)
+
+    def test_missing_data_dir_compares_against_defaults_without_disk_io(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from zocrates.config import warn_env_config_overrides
+
+        monkeypatch.delenv("EMBEDDING_MODE", raising=False)
+        monkeypatch.setenv("EMBEDDING_MODE", "cloud")
+        # tmp_path has no zocrates-data/zocrates_config.json -> pure defaults
+        warnings = warn_env_config_overrides(tmp_path)
+        assert warnings == ["ENV OVERRIDE: EMBEDDING_MODE=cloud (config default: local)"]
+
+    def test_blank_env_value_is_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._run(monkeypatch, {"EMBEDDING_MODE": "   "}, cfg={}) == []
+
+    def test_int_spec_rejects_boolean_raw_values(self) -> None:
+        from zocrates.config import _coerce_override_value
+
+        assert _coerce_override_value(True, "int") is None
+        assert _coerce_override_value(False, "int") is None
+        assert _coerce_override_value("7", "int") == 7
+        assert _coerce_override_value("on", "bool") is True
+        assert _coerce_override_value("OFF", "bool") is False
+        assert _coerce_override_value("maybe", "bool") is None

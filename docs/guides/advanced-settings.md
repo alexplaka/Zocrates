@@ -736,7 +736,10 @@ diagnostics report still reads it as a display fallback. Prefer `embedding_provi
 A few settings honor environment variables which take precedence over the config file. The first group is
 plumbing injected by the Zotero launcher at backend spawn; the second group is aimed at development and
 testing workflows. In normal desktop use none of the dev/ops variables are set, so the config file governs
-behavior — but a stray variable exported in the shell that launched Zotero would silently shadow the config.
+behavior. If a stray dev/ops variable exported in the shell that launched Zotero shadows the config with a
+*different* value, the backend logs a startup warning of the form `ENV OVERRIDE: EMBEDDING_MODE=cloud
+(config: local)`; launcher plumbing and API keys are deliberately excluded from that warning scan because
+they are injected on every spawn.
 
 Launcher-injected plumbing:
 
@@ -767,7 +770,7 @@ Dev / ops overrides:
 | `VLM_TIMEOUT_SECONDS` | `vlm_timeout_seconds` |
 
 API keys (`OPENROUTER_API_KEY`, `DATALAB_API_KEY`, `OPENALEX_API_KEY`) are injected into the backend process
-environment by the launcher and are additionally storable in the OS keyring via the Preferences UI
+environment by the launcher and are additionally storable in Zotero's Login Manager via the Preferences UI
 (`llm_api_key` / secure storage) — they are not written to `zocrates_config.json` in plaintext.
 
 ---

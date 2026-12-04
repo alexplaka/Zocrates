@@ -2213,6 +2213,132 @@ def get_collection_name(model_name: str, dimension: int) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Environment Override Diagnostics
+# ---------------------------------------------------------------------------
+# Dev/ops environment variables that shadow config keys at getter level. Used
+# by ``warn_env_config_overrides()`` at backend startup to catch stray shell
+# exports silently overriding ``zocrates_config.json``. Launcher plumbing
+# (``BACKEND_PORT`` / ``ZOTERO_DATA_DIR`` / ``ZOCRATES_AUTH_TOKEN`` / API keys)
+# is deliberately excluded: those are injected on every launch by design.
+_ENV_OVERRIDE_WARNING_SPECS: tuple[tuple[str, str, Any, str, bool], ...] = (
+    # (env_var, config_key, default, kind, case_insensitive)
+    ("FORCE_CPU", "force_cpu", False, "bool", False),
+    # Case-sensitive flags: the consumers (get_embedder, get_document_converter_id)
+    # compare these values exactly, so "CLOUD" != "cloud" is a real behavioral
+    # difference worth warning about.
+    ("EMBEDDING_MODE", "embedding_provider", "local", "str", False),
+    ("DOCUMENT_CONVERTER_MODE", "document_converter_mode", "local", "str", True),
+    ("DOCUMENT_CONVERTER_ID", "document_converter_id", "markitdown", "str", False),
+    ("DOCUMENT_CONVERTER_DOCLING_MODE", "docling_mode", "auto", "str", True),
+    ("DOCLING_MODE", "docling_mode", "auto", "str", True),
+    ("CONVERSION_TIMEOUT_SECONDS", "conversion_timeout_seconds",
+     DEFAULT_CONVERSION_TIMEOUT_SECONDS, "int", False),
+    ("DATALAB_NON_PDF_FALLBACK", "datalab_non_pdf_fallback", "markitdown", "str", True),
+    ("DATALAB_MERGE_CROSS_PAGE", "datalab_merge_cross_page",
+     DEFAULT_DATALAB_MERGE_CROSS_PAGE, "bool", False),
+    ("ENABLE_VLM_CAPTIONING", "enable_vlm_captioning",
+     DEFAULT_ENABLE_VLM_CAPTIONING, "bool", False),
+    ("VLM_CAPTIONING_PROVIDER", "vlm_captioning_provider",
+     DEFAULT_VLM_CAPTIONING_PROVIDER, "str", True),
+    ("VLM_CAPTIONING_MODEL", "vlm_captioning_model",
+     DEFAULT_VLM_CAPTIONING_MODEL, "str", False),
+    ("VLM_CAPTIONING_BACKUP_MODEL", "vlm_captioning_backup_model",
+     DEFAULT_VLM_CAPTIONING_BACKUP_MODEL, "str", False),
+    ("VLM_CAPTIONING_LOCAL_MODEL", "vlm_captioning_local_model",
+     DEFAULT_VLM_CAPTIONING_LOCAL_MODEL, "str", False),
+    ("VLM_MAX_IMAGES_PER_DOC", "vlm_max_images_per_doc",
+     DEFAULT_VLM_MAX_IMAGES_PER_DOC, "int", False),
+    ("VLM_TIMEOUT_SECONDS", "vlm_timeout_seconds",
+     DEFAULT_VLM_TIMEOUT_SECONDS, "int", False),
+)
+
+
+def _coerce_override_value(raw: Any, kind: str) -> Any:
+    """Coerce an override/config raw value for comparison, or ``None`` if invalid."""
+    if kind == "bool":
+        if isinstance(raw, bool):
+            return raw
+        val = str(raw).strip().lower()
+        if val in ("true", "1", "yes", "on"):
+            return True
+        if val in ("false", "0", "no", "off", ""):
+            return False
+        return None
+    if kind == "int":
+        # bool is a subclass of int in Python; treat it as invalid for int keys
+        if isinstance(raw, bool):
+            return None
+        try:
+            return int(raw)
+        except (ValueError, TypeError):
+            return None
+    # kind == "str"
+    if raw is None:
+        return None
+    return str(raw).strip()
+
+
+def warn_env_config_overrides(
+    zotero_data_dir: Path | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> list[str]:
+    """Warn when dev/ops environment variables shadow differing config values.
+
+    Called once at backend startup. For every known override variable that is
+    set, compares its coerced value against the config-file value (falling back
+    to the built-in default when the key is absent) and logs a warning for each
+    mismatch, e.g.::
+
+        ENV OVERRIDE: EMBEDDING_MODE=cloud (config: local)
+
+    Invalid env values are reported and ignored. Purely diagnostic and
+    fail-open: never raises, never mutates config or environment.
+
+    Args:
+        zotero_data_dir: Root Zotero data directory. If ``None`` and ``cfg``
+            is ``None``, the built-in defaults are compared against (zero
+            disk I/O and no config backfill).
+        cfg: Optional in-memory config dict. If provided, bypasses disk read.
+
+    Returns:
+        List of warning messages emitted (also logged at WARNING level).
+    """
+    if cfg is None:
+        # Never auto-discover/backfill a config file just for diagnostics:
+        # compare against an empty dict (all keys fall back to defaults) unless
+        # a real config file already exists at the given data directory.
+        if zotero_data_dir is None:
+            cfg = {}
+        else:
+            config_file = Path(zotero_data_dir) / ZOCRATES_DATA_SUBDIR / "zocrates_config.json"
+            cfg = load_zocrates_config(zotero_data_dir) if config_file.exists() else {}
+    warnings: list[str] = []
+    for env_name, config_key, default, kind, ci in _ENV_OVERRIDE_WARNING_SPECS:
+        env_raw = os.getenv(env_name)
+        if env_raw is None or not str(env_raw).strip():
+            continue
+        env_val = _coerce_override_value(env_raw, kind)
+        if env_val is None:
+            message = f"ENV OVERRIDE: {env_name}={env_raw!r} is not a valid {kind} value; ignoring"
+            logger.warning(message)
+            warnings.append(message)
+            continue
+        cfg_raw = cfg.get(config_key, default) if isinstance(cfg, dict) else default
+        cfg_val = _coerce_override_value(cfg_raw, kind)
+        if cfg_val is None:
+            cfg_val = default
+        env_cmp = env_val.lower() if (ci and isinstance(env_val, str)) else env_val
+        cfg_cmp = cfg_val.lower() if (ci and isinstance(cfg_val, str)) else cfg_val
+        if env_cmp == cfg_cmp:
+            continue
+        cfg_label = "config" if (isinstance(cfg, dict) and config_key in cfg) else "config default"
+        message = f"ENV OVERRIDE: {env_name}={env_val} ({cfg_label}: {cfg_val})"
+        logger.warning(message)
+        warnings.append(message)
+    return warnings
+
+
+# ---------------------------------------------------------------------------
 # LLM & Embedding Defaults
 # ---------------------------------------------------------------------------
 
