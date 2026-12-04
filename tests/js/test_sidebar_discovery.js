@@ -269,8 +269,21 @@ async function runTests() {
     sidebar.appendWelcomeMessage();
 
     assert.ok(chatMsgs.children.length > prevCount, "Should append message to chat-messages");
-    const lastWrapper = chatMsgs.children[chatMsgs.children.length - 1];
-    const msgEl = lastWrapper.querySelector(".message");
+    // appendWelcomeMessage appends the welcome bubble followed by the muted
+    // AI-reminder disclaimer (.welcome-disclaimer), so locate the .message
+    // wrapper among the newly appended children instead of assuming it is last.
+    let msgEl = null;
+    let disclaimerSeen = false;
+    for (let i = prevCount; i < chatMsgs.children.length; i++) {
+      const child = chatMsgs.children[i];
+      if (child.classList && child.classList.contains("welcome-disclaimer")) disclaimerSeen = true;
+      if (!msgEl) {
+        const found = child.querySelector(".message");
+        if (found) msgEl = found;
+      }
+    }
+    assert.ok(disclaimerSeen, "Should append the AI-reminder disclaimer after the welcome bubble");
+    assert.ok(msgEl, "Should append a welcome message bubble to chat-messages");
     assert.ok(msgEl._rawText.includes("discover new literature and preprints online to import into Zotero"));
   });
 

@@ -14096,7 +14096,7 @@ function appendWelcomeMessage() {
   if (chatMessages) {
     const disclaimer = document.createElement("div");
     disclaimer.className = "welcome-disclaimer";
-    disclaimer.textContent = "Reminder: Zocrates' output is AI-generated and can include mistakes or ungrounded facts. Although every effort is made to minimize such occurrences, they are impossible to fully eliminate given the current state of generative AI. Zocrates provides tools to verify important claims and citations (per-claim evidence support probability, inspection of the supporting source text, and sentence-level attributions).";
+    disclaimer.textContent = "Reminder: Zocrates' output is AI-generated and can include mistakes or ungrounded claims. Every effort has been made to minimize such occurrences, but they are impossible to fully eliminate given the current capabilities of generative AI technologies. Zocrates provides tools to verify important claims and citations: per-claim support probabilities, inspection of the supporting source passages, a full claim-verification audit of each response, and sentence-level attributions.";
     chatMessages.appendChild(disclaimer);
   }
 }
