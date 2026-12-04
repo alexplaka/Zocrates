@@ -167,6 +167,8 @@ const aboutAdvancedSettingsBtn = document.getElementById("about-advanced-setting
 const aboutInfoBtn = document.getElementById("about-info-btn");
 const aboutReportIssueBtn = document.getElementById("about-report-issue-btn");
 const aboutDiscussionsBtn = document.getElementById("about-discussions-btn");
+const aboutOpenDocsBtn = document.getElementById("about-open-docs-btn");
+const aboutOpenLogBtn = document.getElementById("about-open-log-btn");
 
 const AGENT_DISPLAY_NAMES = {
   "coordinator_agent": "Zocrates",
@@ -12819,6 +12821,54 @@ if (aboutReportIssueBtn) {
     openDiagnosticReportModal({
       sessionId: currentSessionId || resolveActiveSessionId() || null,
     });
+  });
+}
+
+if (aboutOpenLogBtn) {
+  aboutOpenLogBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (moreActionsDropdown) moreActionsDropdown.classList.add("hidden");
+    hideAllFlyoutSubmenus();
+
+    try {
+      const zot = resolveZotero();
+      const dataDir = zot && zot.DataDirectory && zot.DataDirectory.dir;
+      if (!dataDir || !zot.File || typeof zot.File.pathToFile !== "function") {
+        console.warn("Zocrates: Cannot resolve data directory to open log file.");
+        return;
+      }
+      // Prefer the current log, fall back to the rotated one, then reveal the
+      // logs directory so the user can locate any remaining log files.
+      const candidates = [
+        `${dataDir}/zocrates-data/logs/zocrates.log`,
+        `${dataDir}/zocrates-data/logs/zocrates.log.1`,
+      ];
+      for (const logPath of candidates) {
+        const logFile = zot.File.pathToFile(logPath);
+        if (logFile.exists()) {
+          logFile.launch();
+          return;
+        }
+      }
+      const logsDir = zot.File.pathToFile(`${dataDir}/zocrates-data/logs`);
+      if (logsDir.exists()) {
+        logsDir.reveal();
+      } else {
+        console.warn("Zocrates: Log file not found at", candidates[0]);
+      }
+    } catch (err) {
+      console.warn("Zocrates: Failed opening log file:", err);
+    }
+  });
+}
+
+if (aboutOpenDocsBtn) {
+  aboutOpenDocsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (moreActionsDropdown) moreActionsDropdown.classList.add("hidden");
+    hideAllFlyoutSubmenus();
+
+    launchExternalUrl("https://alexplaka.github.io/Zocrates/docs/");
   });
 }
 
