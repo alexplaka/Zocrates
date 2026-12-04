@@ -13989,6 +13989,11 @@ async function loadActiveSessionMessages() {
   if (session.messages.length === 0) {
     appendWelcomeMessage();
   } else {
+    // AI-reminder disclaimer at the very top of loaded histories (render-time
+    // decoration; never stored in session history or exports).
+    if (chatMessages) {
+      chatMessages.appendChild(createWelcomeDisclaimer());
+    }
     session.messages.forEach((msg, idx) => {
       const role = msg.role || (msg.sender === "user" ? "user" : "assistant");
       const isMarkdown = msg.isMarkdown !== false;
@@ -14091,14 +14096,21 @@ function appendWelcomeMessage() {
     "Zocrates"
   );
 
-  // Low-key AI-mistakes disclaimer: shown once per empty/new session load,
-  // never persisted as a message and absent from ongoing conversations.
+  // Low-key AI-mistakes disclaimer under the welcome bubble: render-time
+  // decoration only — never persisted as a message, never exported.
   if (chatMessages) {
-    const disclaimer = document.createElement("div");
-    disclaimer.className = "welcome-disclaimer";
-    disclaimer.textContent = "Reminder: Zocrates' output is AI-generated and can include mistakes or ungrounded claims. Every effort has been made to minimize such occurrences, but they are impossible to fully eliminate given the current capabilities of generative AI technologies. Zocrates provides tools to verify important claims and citations: per-claim support probabilities, inspection of the supporting source passages, a full claim-verification audit of each response, and sentence-level attributions.";
-    chatMessages.appendChild(disclaimer);
+    chatMessages.appendChild(createWelcomeDisclaimer());
   }
+}
+
+function createWelcomeDisclaimer() {
+  // Shared by the empty-session welcome flow and the non-empty session render
+  // path (prepended above stored messages) so the reminder is present at the
+  // top of every conversation, including after Zotero restarts.
+  const disclaimer = document.createElement("div");
+  disclaimer.className = "welcome-disclaimer";
+  disclaimer.textContent = "Reminder: Zocrates' output is AI-generated and can include mistakes or ungrounded claims. Every effort has been made to minimize such occurrences, but they are impossible to fully eliminate given the current capabilities of generative AI technologies. Zocrates provides tools to verify important claims and citations: per-claim support probabilities, inspection of the supporting source passages, a full claim-verification audit of each response, and sentence-level attributions.";
+  return disclaimer;
 }
 
 async function deleteSession(sessionId) {
