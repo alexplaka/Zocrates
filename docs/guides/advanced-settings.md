@@ -108,8 +108,10 @@ specialized model.
 }
 ```
 
-Valid `thinking_level` values: `"none"`, `"low"`, `"medium"`, `"high"` (per-role defaults as shown; the
-keyword is disabled/ignored for models that do not support thinking).
+Valid `thinking_level` values: `"none"`, `"minimal"`, `"low"`, `"medium"`, `"high"` (per-role defaults as shown).
+`"minimal"` is mapped to `"low"` for OpenAI/vLLM-style schemas. Disabling thinking also accepts `"off"`,
+`"false"`, `"disabled"`, or an empty string, and the keyword is disabled/ignored for models that do not
+support thinking.
 
 ### `sentence_attribution_model`
 
@@ -123,7 +125,7 @@ choice since attribution runs per sentence span.
 ### `summary_model`
 
 - **Type**: `string`
-- **Default**: *(internal fast model)*
+- **Default**: `"openrouter/nvidia/nemotron-3.5-lightning:free"`
 
 Model used for auxiliary summarization tasks (e.g. ToC abstract generation, bundle note summaries). Any
 fail-open auxiliary system silently falls back if this model is unreachable.
@@ -438,7 +440,8 @@ evidence-peek confidence badges, [Claim Verification Inspector](../architecture/
 - **Type**: `string`
 - **Default**: `"openrouter"`
 
-Decision-model provider: `"openrouter"` (remote fast models) or the local Laya server.
+Decision-model provider. Valid values: `"openrouter"` (remote fast decision models) or `"local_laya"`
+(the local Laya decision server).
 
 ### `citation_verification_model`
 
@@ -492,10 +495,18 @@ Per-batch decision-model timeout. Fail-open: verification problems never block o
 
 Total per-turn wall-clock budget for the verification pre-pass.
 
+### `openrouter_decisions_url`
+
+- **Type**: `string`
+- **Default**: `"https://openrouter.ai/api/alpha/decisions"`
+
+Endpoint override for the OpenRouter decisions API used by the decision-model probes. Internal plumbing —
+there is rarely a reason to change it.
+
 ### `adaptive_compaction_timeout_sec`
 
 - **Type**: `float`
-- **Default**: *(internal default)*
+- **Default**: `10.0`
 
 Timeout applied to the adaptive-compaction decision-model probe.
 
@@ -704,32 +715,56 @@ Run the disk-space-guarded `VACUUM` on `sessions.db` at startup (freelist ≥ 25
 - **Type**: `string | null`
 - **Default**: `null`
 
-Read-side mirror of the sidebar theme preference (used by status/diagnostic reporting). Set via the sidebar,
-not by editing this file.
+Read-side field consulted by status/diagnostic reporting. No code path currently writes this key:
+the sidebar stores its theme in Zotero preferences / local storage, not in this file, so the value stays
+`null` in practice. Editing it here has no effect on the sidebar theme.
 
 ### `embedding_mode`
 
 - **Type**: `string`
-- **Legacy alias**: legacy name for `embedding_provider`; still honored by the embedder factory
-  (`"local"` / `"cloud"`). Prefer `embedding_provider`.
+- **Legacy name**: superseded by `embedding_provider`. The embedder factory reads `embedding_provider`
+  (plus the `EMBEDDING_MODE` environment variable) — this *config key* is **not** honored by it; only the
+diagnostics report still reads it as a display fallback. Prefer `embedding_provider`.
+
+> ⚠️ Don't confuse the `embedding_mode` config key with the `EMBEDDING_MODE` environment variable —
+> the latter (not the former) is a live override for `embedding_provider`.
 
 ---
 
 ## Environment Variable Overrides
 
-A few settings honor environment variables (injected by the Zotero launcher) which take precedence over the
-config file:
+A few settings honor environment variables which take precedence over the config file. The first group is
+plumbing injected by the Zotero launcher at backend spawn; the second group is aimed at development and
+testing workflows. In normal desktop use none of the dev/ops variables are set, so the config file governs
+behavior — but a stray variable exported in the shell that launched Zotero would silently shadow the config.
+
+Launcher-injected plumbing:
 
 | Environment variable | Overrides |
 |---|---|
 | `BACKEND_PORT` | `backend_port` |
+| `ZOTERO_DATA_DIR` | data directory location (not a config key) |
+| `ZOCRATES_AUTH_TOKEN` | local API auth token (not a config key) |
+
+Dev / ops overrides:
+
+| Environment variable | Overrides |
+|---|---|
 | `FORCE_CPU` | `force_cpu` |
+| `EMBEDDING_MODE` | `embedding_provider` |
 | `DOCUMENT_CONVERTER_MODE` | `document_converter_mode` |
 | `DOCUMENT_CONVERTER_ID` | `document_converter_id` |
 | `DOCLING_MODE` / `DOCUMENT_CONVERTER_DOCLING_MODE` | `docling_mode` |
-| `DATALAB_NON_PDF_FALLBACK` | `datalab_non_pdf_fallback` |
 | `CONVERSION_TIMEOUT_SECONDS` | `conversion_timeout_seconds` |
-| `EMBEDDING_MODE` | `embedding_provider` |
+| `DATALAB_NON_PDF_FALLBACK` | `datalab_non_pdf_fallback` |
+| `DATALAB_MERGE_CROSS_PAGE` | `datalab_merge_cross_page` |
+| `ENABLE_VLM_CAPTIONING` | `enable_vlm_captioning` |
+| `VLM_CAPTIONING_PROVIDER` | `vlm_captioning_provider` |
+| `VLM_CAPTIONING_MODEL` | `vlm_captioning_model` |
+| `VLM_CAPTIONING_BACKUP_MODEL` | `vlm_captioning_backup_model` |
+| `VLM_CAPTIONING_LOCAL_MODEL` | `vlm_captioning_local_model` |
+| `VLM_MAX_IMAGES_PER_DOC` | `vlm_max_images_per_doc` |
+| `VLM_TIMEOUT_SECONDS` | `vlm_timeout_seconds` |
 
 API keys (`OPENROUTER_API_KEY`, `DATALAB_API_KEY`, `OPENALEX_API_KEY`) are injected into the backend process
 environment by the launcher and are additionally storable in the OS keyring via the Preferences UI
@@ -816,3 +851,8 @@ For reference, the exact JSON Zocrates seeds on first run (non-nested values sho
   "sync_auto_abort_failures": 10
 }
 ```
+
+A handful of keys documented above are **read by the backend but not seeded** in the default file:
+`force_cpu`, `llm_extra_options`, `summary_model`, `openrouter_decisions_url`,
+`adaptive_compaction_timeout_sec`, and `theme`. They are consulted on demand (with the defaults listed in
+their sections) and only materialize in the file if something writes them.
