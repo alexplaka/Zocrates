@@ -1255,7 +1255,7 @@ a {
 
 /* Predictive Ghost Text Input Bar */
 .ghost-input-bar {
-  margin: 0 1.15rem 1rem;
+  margin: 0.5rem 1.15rem 1rem;
   padding: 0.65rem 0.85rem;
   background: var(--bg-main);
   border: 1px solid var(--border-strong);

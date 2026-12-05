@@ -41,7 +41,7 @@
         "@id": "https://alexplaka.github.io/Zocrates/#software",
         "name": "Zocrates",
         "url": "https://alexplaka.github.io/Zocrates/",
-        "description": "A local-first, privacy-respecting, claim-verifying agentic research assistant and companion extension for Zotero 10+.",
+        "description": "A claim-verifying and privacy-respecting agentic research assistant and companion extension for Zotero 10+.",
         "applicationCategory": "EducationalApplication",
         "operatingSystem": "Linux, macOS, Windows",
         "softwareVersion": "0.94.4",
@@ -59,9 +59,9 @@
         "image": "https://alexplaka.github.io/Zocrates/assets/Zocrates-logo.png",
         "featureList": [
           "Native Zotero 10+ Split-Pane Sidebar",
+          "Per-Occurrence Citation Verification & Claim Verification Inspector",
           "Combined Semantic Search and Vectorless Table of Contents Reading",
           "Evidence-Gated Strictly Local Paper Relations Graph",
-          "Per-Occurrence Citation Verification & Claim Verification Inspector",
           "Open Knowledge Format (OKF v0.2) Markdown Bundles",
           "Local Model Context Protocol (MCP) Server Bridge",
           "Adaptive Context Compaction for Long Sessions",
@@ -110,10 +110,10 @@
       <nav aria-label="Main Navigation">
         <ul class="nav-links">
           <li><a href="#commitments">Why Zocrates</a></li>
-          <li><a href="#modes">Workflows</a></li>
-          <li><a href="#agentic">Agentic Engine</a></li>
           <li><a href="#capabilities">Academic Rigor</a></li>
+          <li><a href="#agentic">Agentic Engine</a></li>
           <li><a href="#privacy-security">Privacy</a></li>
+          <li><a href="#modes">Workflows</a></li>
           <li><a href="#installation">Install</a></li>
           <li><a href="#value-matrix">Comparison</a></li>
           <!-- <li><a href="#pricing-preview" title="Pricing information page coming next">Pricing <span class="nav-pill-soon">Soon</span></a></li> -->
@@ -140,7 +140,7 @@
         <div class="hero-header">
           <div class="eyebrow-banner">
             <span class="eyebrow-dot"></span>
-            <span>Built for Zotero 10+ • Local-First Privacy • Verifiable Academic Attribution</span>
+            <span>Built for Zotero 10+ • Verifiable Academic Attribution</span>
           </div>
 
           <h1 class="hero-title">
@@ -165,8 +165,8 @@
           </div>
 
           <div class="hero-trust-pills">
-            <span class="trust-pill">🎯 Agentic Deep Search &amp; Vectorless Reading</span>
             <span class="trust-pill">⚖️ Verifiable Citations &amp; Sentence-Level Attributions</span>
+            <span class="trust-pill">🎯 Agentic Deep Search &amp; Vectorless Reading</span>
             <span class="trust-pill">📑 In-Reader Crops into Agent Context</span>
             <span class="trust-pill">🌐 Agentic Online Discovery &amp; 1-Click Import</span>
             <span class="trust-pill">🕸️ Paper Relations Network</span>
@@ -386,36 +386,29 @@
           </p>
         </div>
 
-        <div class="commitments-grid">
-          <article class="commitment-card">
-            <div class="commitment-icon">🧭</div>
-            <h3>1. Multiple Ways to Work</h3>
-            <p>
-              Use Zocrates as an embedded split-pane companion inside Zotero, as an open Markdown knowledge bundle engine on your filesystem, or as a local Model Context Protocol (MCP) server for external assistants like Claude Desktop, Cursor, Pi &amp; others (any application that supports MCP).
-            </p>
-          </article>
-
-          <article class="commitment-card">
-            <div class="commitment-icon">🛡️</div>
-            <h3>2. Local-First &amp; Hardened by Design</h3>
-            <p>
-              Your search indices, converted Markdown bundles, <strong>strictly local deterministic paper relation graphs</strong>, and chat histories live 100% on your machine—fortified by 256-bit loopback auth, strict CORS isolation, safe DOM sanitization, and encrypted credential storage.
-            </p>
-          </article>
-
-          <article class="commitment-card">
+        <div class="commitments-grid">          <article class="commitment-card">
             <div class="commitment-icon">⚖️</div>
-            <h3>3. Scholarly Rigor &amp; Verifiable Truth</h3>
+            <h3>1. Scholarly Rigor &amp; Verifiable Truth</h3>
             <p>
               Every synthesized claim is anchored in exact document passages by default, verified per-occurrence by calibrated AI decision models, drilled down to sentence-level micro-attributions on demand, and backed by Two-Tier Source reporting so zero evaluated literature is ever silently dropped.
             </p>
-          </article>
-
-          <article class="commitment-card">
+          </article>          <article class="commitment-card">
             <div class="commitment-icon">🔭</div>
-            <h3>4. End-to-End Scholarly Experience</h3>
+            <h3>2. End-to-End Scholarly Experience</h3>
             <p>
               From native LaTeX mathematics, inline extracted paper figures, and user-curated long-term memory via native Zotero notes to autonomous online literature discovery across OpenAlex, Crossref, and Unpaywall with one-click Zotero collection import.
+            </p>
+          </article>          <article class="commitment-card">
+            <div class="commitment-icon">🛡️</div>
+            <h3>3. Local-First &amp; Hardened by Design</h3>
+            <p>
+              Your search indices, converted Markdown bundles, <strong>strictly local deterministic paper relation graphs</strong>, and chat histories live 100% on your machine—fortified by 256-bit loopback auth, strict CORS isolation, safe DOM sanitization, and encrypted credential storage.
+            </p>
+          </article>          <article class="commitment-card">
+            <div class="commitment-icon">🧭</div>
+            <h3>4. Multiple Ways to Work</h3>
+            <p>
+              Use Zocrates as an embedded split-pane companion inside Zotero, as an open Markdown knowledge bundle engine on your filesystem, or as a local Model Context Protocol (MCP) server for external assistants like Claude Desktop, Cursor, Pi &amp; others (any application that supports MCP).
             </p>
           </article>
         </div>
@@ -423,210 +416,191 @@
     </section>
 
     <!-- ====================================================================
-         SECTION 2: THREE FLEXIBLE WAYS TO WORK (INTERACTIVE MODE EXPLORER)
+         SECTION 2: SCHOLARLY RIGOR & CITATION VERIFIABILITY
          ==================================================================== -->
-    <section id="modes" class="section">
+    <section id="capabilities" class="section">
       <div class="container">
         <div class="section-header">
-          <span class="section-tag">Workflow Adaptability</span>
-          <h2 class="section-title">Three Flexible Ways to Work with Your Library</h2>
+          <span class="section-tag">Scholarly Rigor • Epistemic Honesty</span>
+          <h2 class="section-title">Designed for the Realities of Academic Research</h2>
           <p class="section-desc">
-            Every researcher has a distinct technical setup. Switch between modes below—or use all three simultaneously against the same local knowledge base.
+            Every subsystem in Zocrates is built to eliminate hallucinations, enforce verified attribution, surface visual and mathematical nuance, and connect literature across your collection.
           </p>
         </div>
 
-        <!-- Mode Selector Tabs -->
-        <div class="modes-tabs-nav" role="tablist">
-          <button type="button" class="mode-tab-btn active" data-mode="1" role="tab">
-            <span class="mode-tab-num">Mode 1 • Embedded Desktop</span>
-            <span class="mode-tab-title">Native Zotero Companion</span>
-            <span class="mode-tab-sub">Split-pane sidebar, PDF visual crops &amp; deep research controls</span>
-          </button>
-
-          <button type="button" class="mode-tab-btn" data-mode="2" role="tab">
-            <span class="mode-tab-num">Mode 2 • Filesystem &amp; Plain Text</span>
-            <span class="mode-tab-title">Open Markdown Bundles</span>
-            <span class="mode-tab-sub">Self-contained OKF v0.2 folders for direct agent exploration</span>
-          </button>
-
-          <button type="button" class="mode-tab-btn" data-mode="3" role="tab">
-            <span class="mode-tab-num">Mode 3 • External AI Coding Agents</span>
-            <span class="mode-tab-title">Local MCP Server Bridge</span>
-            <span class="mode-tab-sub">Connect Claude, Cursor, Pi &amp; others via standard MCP</span>
-          </button>
-        </div>
-
-        <!-- Mode 1 Panel -->
-        <div id="mode-panel-1" class="mode-panel active">
-          <div class="mode-details">
-            <span class="mode-scope-badge">✓ Scales to Thousands of Papers (Hybrid Search &amp; Outline Navigation)</span>
-            <h3>Mode 1: The Native Companion Inside Zotero</h3>
-            <p style="color:var(--text-secondary);">
-              Designed for researchers who want a deeply integrated desktop workspace without ever leaving Zotero's window.
-            </p>
-            <ul class="mode-feature-list">
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Embedded Split-Pane Workspace:</strong> Lives natively inside Zotero and synchronizes with 5 themes (Slate, AMOLED, Zotero Dark, Zotero Light, Sepia).</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Beyond Naive RAG (Combined Semantic &amp; Vectorless Reading):</strong> Blends hybrid vector/keyword search for broad exploratory queries with surgical, vectorless Table of Contents reading (<code>read_document(asset_id='sX')</code>) for targeted investigations—preserving complete arguments, unbroken mathematical proofs, and tables without chunk salad fragmentation.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Autonomous Academic Search:</strong> Navigates semantic and keyword indices, reads hierarchical outlines and section headings, and synthesizes the most relevant findings.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Micro-Focal PDF Reader Integration:</strong> Right-click highlighted passages or draw bounding-box area crops around figures and equations to inject them directly into chat.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>In-Depth Research Checkpoints &amp; Online Import:</strong> Conduct thorough cross-paper investigations with checkpoint controls and import novel Open Access papers in one click.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Save to Native Zotero Notes (User-Curated Memory):</strong> Save any message, synthesis, or entire research session as a native Zotero note. Saved notes are automatically indexed alongside PDFs into your local search engine, making previous research permanently searchable in future sessions.</div>
-              </li>
-            </ul>
-          </div>
-
-          <div class="mode-visual-box">
-            <div style="color:var(--accent); font-weight:700; margin-bottom:0.65rem;">
-              // How Zocrates Investigates Your Research Questions
+        <div class="bento-grid">
+          <!-- Bento 1: Verifiable Citations: Grounded Passages by Default (Span 6) -->
+          <article class="bento-card span-6">
+            <div>
+              <span class="bento-tag">Epistemic Honesty • Calibrated Decision Models</span>
+              <h3>Citations You Can Trust: Grounded Passages by Default</h3>
+              <p style="margin-top:0.5rem;">
+                Every synthesized claim is anchored in exact source passages by default. Fast, calibrated AI decision models evaluate claims on a per-occurrence basis, automatically pruning unsupported citations and compound brackets so citations never hallucinate. Click any in-text pill to inspect exact section breadcrumbs, verbatim source quotes, and calibrated confidence badges:
+              </p>
             </div>
-            <pre style="white-space:pre-wrap; line-height:1.6; color:#cbd5e1;">1. Your Research Question &amp; Context
-   • Focus on specific papers, collections, or your whole library
-   • Right-click text selections or crop figures and formulas in Zotero's reader
 
-2. In-Depth Literature Investigation
-   • Reads paper structures, section headings, and full text
-   • Follows thematic links and connected literature across your library
-   • Extracts key methodology, evidence, and substantive arguments
-
-3. Rigorous Claim Verification &amp; Audit Table
-   • Passage-level grounding by default via calibrated AI decision models
-   • On-demand sentence-level micro-attribution highlighting exact supporting text
-   • Only attaches citation pills to claims backed by source text (with compound prompt support)
-   • Explore every claim, probability score, and quote in the Claim Verification Inspector
-   • Accounts for all consulted papers with complete transparency
-
-4. Scholar-Ready Synthesis
-   • Interactive Author-Year citation pills with live Evidence Peeks
-   • Clean mathematical formulas and inline paper figures
-   • Anticipates your next research questions with smart suggestions
-   • 1-click save to native Zotero notes for cross-session searchable memory</pre>
-          </div>
-        </div>
-
-        <!-- Mode 2 Panel -->
-        <div id="mode-panel-2" class="mode-panel">
-          <div class="mode-details">
-            <span class="mode-scope-badge">✓ Ideal for Focused Collections (Hundreds of Papers)</span>
-            <h3>Mode 2: Open Markdown Knowledge Bundles (OKF v0.2)</h3>
-            <p style="color:var(--text-secondary);">
-              For researchers who love plain text, Unix philosophy, and direct filesystem ownership. Point Cursor, Claude Code, Pi, or other favorite coding agent straight at your <code>corpus/</code> directory—zero external bridges required.
-            </p>
-            <ul class="mode-feature-list">
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Self-Contained Item Bundles:</strong> Every paper and Zotero note is converted into clean Markdown with YAML bibliographic frontmatter, extracted figures (<code>images/</code>), and tables (<code>tables/</code>).</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Out-of-the-Box Agent Navigation:</strong> Includes an auto-generated root <code>index.md</code> catalog and <code>AGENTS.md</code> structural guide so any coding agent understands your library immediately.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>100% Copy-Paste Portability:</strong> Engineered with self-contained relative paths (never hardcoding machine-specific file paths) so bundles can be moved across folders, operating systems, or machines without breaking links.</div>
-              </li>
-            </ul>
-          </div>
-
-          <div class="mode-visual-box">
-            <div style="display:flex; justify-content:space-between; margin-bottom:0.6rem; color:var(--accent); font-weight:700;">
-              <span>📁 Interactive Bundle Explorer (Click a file)</span>
-              <span>OKF v0.2</span>
-            </div>
-            <div class="file-tree-interactive">
-              <div class="tree-root-label">📁 corpus/</div>
-              <div class="tree-item tree-depth-1 active" data-file="AGENTS.md">
-                <span class="tree-file-name"><span class="tree-guide">├──</span> 🤖 AGENTS.md</span>
-                <span class="tree-file-desc">LLM Navigation Guide</span>
+            <div class="interactive-widget">
+              <div class="widget-toolbar">
+                <span style="font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Interactive Attribution Modes:</span>
+                <div class="toggle-btn-group">
+                  <button type="button" class="toggle-pill-btn cite-mode-btn active" data-citemode="pills">Interactive Citation Pills</button>
+                  <button type="button" class="toggle-pill-btn cite-mode-btn" data-citemode="manuscript">Manuscript Copy (APA)</button>
+                  <button type="button" class="toggle-pill-btn cite-mode-btn" data-citemode="clean">Distraction-Free Prose</button>
+                </div>
               </div>
-              <div class="tree-item tree-depth-1" data-file="index.md">
-                <span class="tree-file-name"><span class="tree-guide">├──</span> 🗂️ index.md</span>
-                <span class="tree-file-desc">Root Library Catalog</span>
-              </div>
-              <div class="tree-item tree-depth-1 tree-folder" data-file="document.md">
-                <span class="tree-file-name"><span class="tree-guide">└──</span> 📂 A8F92K1L/</span>
-                <span class="tree-file-desc">Paper Item Bundle</span>
-              </div>
-              <div class="tree-item tree-depth-2" data-file="document.md">
-                <span class="tree-file-name"><span class="tree-guide">    ├──</span> 📄 document.md</span>
-                <span class="tree-file-desc">YAML + Clean Markdown</span>
-              </div>
-              <div class="tree-item tree-depth-2" data-file="toc.json">
-                <span class="tree-file-name"><span class="tree-guide">    ├──</span> 📑 toc.json &amp; toc.md</span>
-                <span class="tree-file-desc">Section &amp; Asset Line Offsets</span>
-              </div>
-              <div class="tree-item tree-depth-2" data-file="item_relations.md">
-                <span class="tree-file-name"><span class="tree-guide">    └──</span> 🕸️ item_relations.md</span>
-                <span class="tree-file-desc">1-Hop Verified Neighborhood</span>
+              <div id="cite-mode-display" style="display:flex; flex-direction:column; gap:0.65rem;">
+                <p style="font-size:0.86rem; color:var(--text-main);">
+                  Exact tiling algorithms eliminate redundant memory reads and writes during attention forward and backward passes
+                  <span class="citation-pill">Dao et al. (2022)</span>, achieving a 3.2× speedup over standard baselines
+                  <span class="citation-pill">Dao (2023)</span>.
+                </p>
+                <div style="font-size:0.75rem; color:var(--success); display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                  <span>✓ Claim Verification: Both assertions verified against source papers</span>
+                  <span>• If a paper does not support a claim, the unsupported citation is automatically pruned</span>
+                </div>
               </div>
             </div>
-            <pre id="tree-preview-content" class="tree-preview-box"># Zocrates OKF v0.2 Navigation Protocol for Coding Agents
-1. Inspect `index.md` to locate relevant attachment keys.
-2. Read `&lt;item_key&gt;/toc.md` or `toc.json` first for section line offsets (s0..sN) &amp; figure/table catalogs (f1..fN, t1..tN).
-3. Read targeted line ranges in `&lt;item_key&gt;/document.md` and traverse `item_relations.md` for 1-hop corroborated papers.</pre>
-          </div>
-        </div>
+          </article>
 
-        <!-- Mode 3 Panel -->
-        <div id="mode-panel-3" class="mode-panel">
-          <div class="mode-details">
-            <span class="mode-scope-badge">✓ Scales to Any Library Size • Zero Duplicate Memory</span>
-            <h3>Mode 3: Local Model Context Protocol (MCP) Server</h3>
-            <p style="color:var(--text-secondary);">
-              Give external AI coding tools and desktop assistants (<strong>Claude Desktop</strong>, <strong>Cursor</strong>, <strong>Pi</strong> or any other agentic application that supports the open Model Context Protocol) precision access to your entire Zotero library while you write code or draft manuscripts.
-            </p>
-            <ul class="mode-feature-list">
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Thin Local Bridge:</strong> Runs locally on your workstation over the open Model Context Protocol (<code>python -m zocrates.mcp</code>), allowing external AI assistants to talk to Zocrates with zero data duplication.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Comprehensive Library Access:</strong> External agents can search your library using natural language, inspect outlines, read specific sections, and explore related papers.</div>
-              </li>
-              <li>
-                <span class="check-bullet">✦</span>
-                <div><strong>Full Autonomy for Your Tools:</strong> External assistants run their own autonomous reasoning workflows without artificial constraints.</div>
-              </li>
-            </ul>
-          </div>
-
-          <div class="mode-visual-box">
-            <div style="color:var(--accent); font-weight:700; margin-bottom:0.65rem;">
-              // Connect External Assistants via Model Context Protocol (MCP)
+          <!-- Bento 2: Sentence-Level Micro-Attribution & Claim Inspector (Span 6) -->
+          <article class="bento-card span-6">
+            <div>
+              <span class="bento-tag">Granular Audit • Standalone Claim Inspector</span>
+              <h3>Sentence-Level Micro-Attribution &amp; Claim Inspector</h3>
+              <p style="margin-top:0.5rem;">
+                While passage-level grounding substantiates the broader paragraph, deep scholarship often requires verifying exact numbers, parameters, and mechanisms. Click <strong>"🛡️ Claim Verification Inspector"</strong> on any response to open a standalone tabular audit. Inside, on-demand sentence-level micro-attribution isolates the exact supporting sentences in-place and flags any missing factual assertions without cluttering your chat:
+              </p>
             </div>
-            <pre style="white-space:pre-wrap; line-height:1.55; color:#cbd5e1;">{
-  "mcpServers": {
-    "zocrates": {
-      "command": "python",
-      "args": ["-m", "zocrates.mcp"]
-    }
-  }
-}
 
-── What This Enables in Claude, Cursor, Pi &amp; Other MCP Assistants ──
-• Semantic &amp; keyword search across your entire Zotero library
-• Inspect paper outlines, section headings, figures, and tables
-• Read targeted excerpts and full converted Markdown documents
-• Traverse verified citations and thematic paper relationships
-• Dedicated literature review prompts and library indexes</pre>
-          </div>
+            <div class="interactive-widget">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.5rem;">
+                <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">🛡️ Claim Verification Inspector Preview</span>
+                <button type="button" class="btn btn-primary btn-sm open-full-inspector-btn" style="padding:0.25rem 0.6rem; font-size:0.74rem;">
+                  🔍 Open Full Inspector Window
+                </button>
+              </div>
+              <div style="font-size:0.8rem; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; padding:0.55rem 0.75rem; margin-bottom:0.5rem;">
+                <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:0.25rem; font-weight:600;">EVALUATED CLAIM (from Turn #3):</div>
+                <div style="color:var(--text-main); font-weight:500;">
+                  Exact tiling algorithms eliminate redundant memory reads and writes during attention forward and backward passes.
+                </div>
+              </div>
+              <div style="font-size:0.8rem; background:var(--bg-elevated); border-left:3px solid var(--primary); border-radius:0 6px 6px 0; padding:0.55rem 0.75rem;">
+                <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:0.25rem; font-weight:600;">SOURCE PASSAGE (Dao et al., 2022 § 2):</div>
+                <div id="bento-sentence-passage" style="color:var(--text-secondary); line-height:1.55;">
+                  Standard attention materializes intermediate N × N matrices in high-bandwidth memory, creating an IO bottleneck. FlashAttention computes exact attention with fewer memory accesses by tiling inputs across fast SRAM blocks and restructuring the backward pass without materializing the large N × N matrix. We observe substantial wall-clock speedups across GPU architectures.
+                </div>
+                <div id="bento-sentence-note" class="sentence-attr-note full" style="display:none; margin-top:0.45rem;">
+                  ✓ <strong>Directly Supported:</strong> Highlighted sentence substantiates exact tiling and matrix avoidance.
+                </div>
+                <div style="margin-top:0.5rem;">
+                  <button type="button" id="bento-sentence-toggle-btn" class="sentence-attr-action-btn">
+                    🔍 Obtain Sentence-Level Attribution
+                  </button>
+                </div>
+              </div>
+              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.4rem; display:flex; justify-content:space-between; flex-wrap:wrap;">
+                <span>Click the button above to localize exact sentence-level support.</span>
+                <span style="color:var(--success); font-weight:600;">Verdict: p = 0.938 (Verified)</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Bento 3: Evidence-Gated Paper Relations Network (Span 6) -->
+          <article class="bento-card span-6">
+            <div>
+              <span class="bento-tag">100% Strictly Local • Deterministic Algorithms • 0 Cloud Calls</span>
+              <h3>Evidence-Gated Paper Relations (Strictly Local)</h3>
+              <p style="margin-top:0.5rem;">
+                Generated <strong>strictly locally using deterministic algorithms</strong> (statistical keyphrase extraction and reciprocal rank fusion hybrid scoring)—requiring <strong>zero LLM calls and zero cloud requests</strong>. Standard graph tools force every paper to connect to a fixed number of neighbors, hallucinating links between unrelated topics. Zocrates forms edges <strong>only</strong> when dense semantic vectors and statistical keyphrases corroborate each other mathematically. Click any node in the live graph below:
+              </p>
+            </div>
+
+            <div class="graph-canvas-wrap">
+              <canvas id="relations-canvas" aria-label="Interactive Paper Relations Graph Demo"></canvas>
+              <div class="graph-inspector-pill">
+                <span id="graph-inspector-text" style="color:var(--text-main); font-weight:500;">
+                  Vaswani et al. (2017) • 3 verified edges • Keyphrases: "multi-head attention", "scaled dot-product" • 100% Deterministic Local Algorithm
+                </span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Bento 4: Micro-Focal PDF Reader Excerpts & Area Crops (Span 6) -->
+          <article class="bento-card span-6">
+            <div>
+              <span class="bento-tag">Zotero 10 Reader Bridge • Multimodal Vision Snippets</span>
+              <h3>Micro-Focal PDF Reader Excerpts &amp; Area Crops</h3>
+              <p style="margin-top:0.5rem;">
+                Anchor conversations directly to specific passages, figures, or equations while reading in Zotero's PDF reader. Right-click any highlighted text or draw an area annotation box around a diagram or chart to add it directly to your chat context. Visual crops are passed natively to vision-capable models, with automatic parent paper linking and live annotation resize tracking.
+              </p>
+            </div>
+
+            <div class="interactive-widget">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+                <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">📑 Reader Bridge Context Injection</span>
+                <span class="mini-badge oa">Multimodal Vision Ready</span>
+              </div>
+              <div style="background:var(--code-bg); border:1px solid var(--border); border-radius:8px; padding:0.65rem; font-size:0.78rem;">
+                <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.35rem;">
+                  <span style="background:var(--accent); color:#fff; border-radius:4px; padding:0.15rem 0.4rem; font-size:0.68rem; font-weight:700;">TEXT EXCERPT</span>
+                  <span style="color:var(--text-muted); font-size:0.72rem;">Vaswani et al. (2017) • Page 3, §3.2.1</span>
+                </div>
+                <p style="color:var(--text-secondary); margin:0; font-style:italic;">
+                  "Multi-head attention allows the model to jointly attend to information from different representation subspaces..."
+                </p>
+                <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.45rem; padding-top:0.45rem; border-top:1px dashed var(--border);">
+                  <span style="background:var(--primary); color:#fff; border-radius:4px; padding:0.15rem 0.4rem; font-size:0.68rem; font-weight:700;">AREA CROP</span>
+                  <span style="color:var(--text-muted); font-size:0.72rem;">Figure 1: Transformer Model Architecture (128 KB JPEG crop)</span>
+                </div>
+              </div>
+              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.4rem;">
+                Right-click "Zocrates: Add to Context" auto-anchors the parent paper and switches scope to focal reading mode.
+              </div>
+            </div>
+          </article>
+
+          <!-- Bento 5: Rich Scholarly Presentation & Multimodal Figure Captioning (Span 12) -->
+          <article class="bento-card span-12">
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:1.75rem; align-items:center;">
+              <div>
+                <span class="bento-tag">LaTeX Math • Inline Paper Figures • VLM Captioning • Mermaid v11</span>
+                <h3>Rich Scholarly Presentation &amp; Multimodal Figure Enrichment</h3>
+                <p style="margin-top:0.6rem;">
+                  Academic communication demands more than plain text. Zocrates natively renders inline and block <strong>LaTeX equations via KaTeX</strong>, displays <strong>high-resolution figures extracted directly from your papers</strong> inside chat responses, and enriches uncaptioned diagrams with Vision-Language Model <code>&lt;synthetic_caption&gt;</code> blocks indexed in both ChromaDB and SQLite FTS5.
+                </p>
+                <p style="margin-top:0.6rem;">
+                  Complex taxonomies, biological pathways, and system architectures render as <strong>100% offline Mermaid diagrams</strong> with a non-destructive toggle to copy the raw diagram code into your manuscript.
+                </p>
+              </div>
+
+              <div class="interactive-widget">
+                <div class="widget-toolbar">
+                  <span style="font-size:0.78rem; font-weight:700; color:var(--text-main);">Interactive Mermaid Concept Map</span>
+                  <button type="button" id="btn-toggle-mermaid" class="popover-btn">Show Raw Mermaid Code</button>
+                </div>
+
+                <div id="mermaid-visual-view" style="display:flex; align-items:center; justify-content:space-around; gap:0.5rem; padding:1rem 0.5rem; flex-wrap:wrap;">
+                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--primary-soft); border:1px solid var(--primary); font-size:0.78rem; font-weight:700;">
+                    PDF / Note Ingestion
+                  </div>
+                  <span style="color:var(--accent); font-weight:700;">──►</span>
+                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--accent-soft); border:1px solid var(--accent); font-size:0.78rem; font-weight:700;">
+                    VLM &lt;synthetic_caption&gt;
+                  </div>
+                  <span style="color:var(--accent); font-weight:700;">──►</span>
+                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--success-soft); border:1px solid var(--success); font-size:0.78rem; font-weight:700;">
+                    Chroma Vector + FTS5 Index
+                  </div>
+                </div>
+
+                <pre id="mermaid-code-view" style="display:none; background:var(--code-bg); color:#e2e8f0; padding:0.85rem; border-radius:8px; font-size:0.76rem; overflow-x:auto;">graph LR
+    A[PDF / Note Ingestion] --&gt; B[VLM &lt;synthetic_caption&gt;]
+    B --&gt; C[Chroma Vector + FTS5 Index]
+    C --&gt; D[Inline Figure Display in Chat]</pre>
+              </div>
+            </div>
+          </article>
         </div>
       </div>
     </section>
@@ -837,199 +811,9 @@
     </section>
 
     <!-- ====================================================================
-         SECTION 4: SCHOLARLY RIGOR & CITATION VERIFIABILITY
+         SECTION 4: LOCAL-FIRST PRIVACY, SECURITY & PRAGMATIC COMPUTE
          ==================================================================== -->
-    <section id="capabilities" class="section">
-      <div class="container">
-        <div class="section-header">
-          <span class="section-tag">Scholarly Rigor • Epistemic Honesty</span>
-          <h2 class="section-title">Designed for the Realities of Academic Research</h2>
-          <p class="section-desc">
-            Every subsystem in Zocrates is built to eliminate hallucinations, enforce verified attribution, surface visual and mathematical nuance, and connect literature across your collection.
-          </p>
-        </div>
-
-        <div class="bento-grid">
-          <!-- Bento 1: Verifiable Citations: Grounded Passages by Default (Span 6) -->
-          <article class="bento-card span-6">
-            <div>
-              <span class="bento-tag">Epistemic Honesty • Calibrated Decision Models</span>
-              <h3>Citations You Can Trust: Grounded Passages by Default</h3>
-              <p style="margin-top:0.5rem;">
-                Every synthesized claim is anchored in exact source passages by default. Fast, calibrated AI decision models evaluate claims on a per-occurrence basis, automatically pruning unsupported citations and compound brackets so citations never hallucinate. Click any in-text pill to inspect exact section breadcrumbs, verbatim source quotes, and calibrated confidence badges:
-              </p>
-            </div>
-
-            <div class="interactive-widget">
-              <div class="widget-toolbar">
-                <span style="font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Interactive Attribution Modes:</span>
-                <div class="toggle-btn-group">
-                  <button type="button" class="toggle-pill-btn cite-mode-btn active" data-citemode="pills">Interactive Citation Pills</button>
-                  <button type="button" class="toggle-pill-btn cite-mode-btn" data-citemode="manuscript">Manuscript Copy (APA)</button>
-                  <button type="button" class="toggle-pill-btn cite-mode-btn" data-citemode="clean">Distraction-Free Prose</button>
-                </div>
-              </div>
-              <div id="cite-mode-display" style="display:flex; flex-direction:column; gap:0.65rem;">
-                <p style="font-size:0.86rem; color:var(--text-main);">
-                  Exact tiling algorithms eliminate redundant memory reads and writes during attention forward and backward passes
-                  <span class="citation-pill">Dao et al. (2022)</span>, achieving a 3.2× speedup over standard baselines
-                  <span class="citation-pill">Dao (2023)</span>.
-                </p>
-                <div style="font-size:0.75rem; color:var(--success); display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                  <span>✓ Claim Verification: Both assertions verified against source papers</span>
-                  <span>• If a paper does not support a claim, the unsupported citation is automatically pruned</span>
-                </div>
-              </div>
-            </div>
-          </article>
-
-          <!-- Bento 2: Sentence-Level Micro-Attribution & Claim Inspector (Span 6) -->
-          <article class="bento-card span-6">
-            <div>
-              <span class="bento-tag">Granular Audit • Standalone Claim Inspector</span>
-              <h3>Sentence-Level Micro-Attribution &amp; Claim Inspector</h3>
-              <p style="margin-top:0.5rem;">
-                While passage-level grounding substantiates the broader paragraph, deep scholarship often requires verifying exact numbers, parameters, and mechanisms. Click <strong>"🛡️ Claim Verification Inspector"</strong> on any response to open a standalone tabular audit. Inside, on-demand sentence-level micro-attribution isolates the exact supporting sentences in-place and flags any missing factual assertions without cluttering your chat:
-              </p>
-            </div>
-
-            <div class="interactive-widget">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.5rem;">
-                <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">🛡️ Claim Verification Inspector Preview</span>
-                <button type="button" class="btn btn-primary btn-sm open-full-inspector-btn" style="padding:0.25rem 0.6rem; font-size:0.74rem;">
-                  🔍 Open Full Inspector Window
-                </button>
-              </div>
-              <div style="font-size:0.8rem; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; padding:0.55rem 0.75rem; margin-bottom:0.5rem;">
-                <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:0.25rem; font-weight:600;">EVALUATED CLAIM (from Turn #3):</div>
-                <div style="color:var(--text-main); font-weight:500;">
-                  Exact tiling algorithms eliminate redundant memory reads and writes during attention forward and backward passes.
-                </div>
-              </div>
-              <div style="font-size:0.8rem; background:var(--bg-elevated); border-left:3px solid var(--primary); border-radius:0 6px 6px 0; padding:0.55rem 0.75rem;">
-                <div style="font-size:0.72rem; color:var(--text-muted); margin-bottom:0.25rem; font-weight:600;">SOURCE PASSAGE (Dao et al., 2022 § 2):</div>
-                <div id="bento-sentence-passage" style="color:var(--text-secondary); line-height:1.55;">
-                  Standard attention materializes intermediate N × N matrices in high-bandwidth memory, creating an IO bottleneck. FlashAttention computes exact attention with fewer memory accesses by tiling inputs across fast SRAM blocks and restructuring the backward pass without materializing the large N × N matrix. We observe substantial wall-clock speedups across GPU architectures.
-                </div>
-                <div id="bento-sentence-note" class="sentence-attr-note full" style="display:none; margin-top:0.45rem;">
-                  ✓ <strong>Directly Supported:</strong> Highlighted sentence substantiates exact tiling and matrix avoidance.
-                </div>
-                <div style="margin-top:0.5rem;">
-                  <button type="button" id="bento-sentence-toggle-btn" class="sentence-attr-action-btn">
-                    🔍 Obtain Sentence-Level Attribution
-                  </button>
-                </div>
-              </div>
-              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.4rem; display:flex; justify-content:space-between; flex-wrap:wrap;">
-                <span>Click the button above to localize exact sentence-level support.</span>
-                <span style="color:var(--success); font-weight:600;">Verdict: p = 0.938 (Verified)</span>
-              </div>
-            </div>
-          </article>
-
-          <!-- Bento 3: Evidence-Gated Paper Relations Network (Span 6) -->
-          <article class="bento-card span-6">
-            <div>
-              <span class="bento-tag">100% Strictly Local • Deterministic Algorithms • 0 Cloud Calls</span>
-              <h3>Evidence-Gated Paper Relations (Strictly Local)</h3>
-              <p style="margin-top:0.5rem;">
-                Generated <strong>strictly locally using deterministic algorithms</strong> (statistical keyphrase extraction and reciprocal rank fusion hybrid scoring)—requiring <strong>zero LLM calls and zero cloud requests</strong>. Standard graph tools force every paper to connect to a fixed number of neighbors, hallucinating links between unrelated topics. Zocrates forms edges <strong>only</strong> when dense semantic vectors and statistical keyphrases corroborate each other mathematically. Click any node in the live graph below:
-              </p>
-            </div>
-
-            <div class="graph-canvas-wrap">
-              <canvas id="relations-canvas" aria-label="Interactive Paper Relations Graph Demo"></canvas>
-              <div class="graph-inspector-pill">
-                <span id="graph-inspector-text" style="color:var(--text-main); font-weight:500;">
-                  Vaswani et al. (2017) • 3 verified edges • Keyphrases: "multi-head attention", "scaled dot-product" • 100% Deterministic Local Algorithm
-                </span>
-              </div>
-            </div>
-          </article>
-
-          <!-- Bento 4: Micro-Focal PDF Reader Excerpts & Area Crops (Span 6) -->
-          <article class="bento-card span-6">
-            <div>
-              <span class="bento-tag">Zotero 10 Reader Bridge • Multimodal Vision Snippets</span>
-              <h3>Micro-Focal PDF Reader Excerpts &amp; Area Crops</h3>
-              <p style="margin-top:0.5rem;">
-                Anchor conversations directly to specific passages, figures, or equations while reading in Zotero's PDF reader. Right-click any highlighted text or draw an area annotation box around a diagram or chart to add it directly to your chat context. Visual crops are passed natively to vision-capable models, with automatic parent paper linking and live annotation resize tracking.
-              </p>
-            </div>
-
-            <div class="interactive-widget">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
-                <span style="font-size:0.8rem; font-weight:700; color:var(--text-main);">📑 Reader Bridge Context Injection</span>
-                <span class="mini-badge oa">Multimodal Vision Ready</span>
-              </div>
-              <div style="background:var(--code-bg); border:1px solid var(--border); border-radius:8px; padding:0.65rem; font-size:0.78rem;">
-                <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.35rem;">
-                  <span style="background:var(--accent); color:#fff; border-radius:4px; padding:0.15rem 0.4rem; font-size:0.68rem; font-weight:700;">TEXT EXCERPT</span>
-                  <span style="color:var(--text-muted); font-size:0.72rem;">Vaswani et al. (2017) • Page 3, §3.2.1</span>
-                </div>
-                <p style="color:var(--text-secondary); margin:0; font-style:italic;">
-                  "Multi-head attention allows the model to jointly attend to information from different representation subspaces..."
-                </p>
-                <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.45rem; padding-top:0.45rem; border-top:1px dashed var(--border);">
-                  <span style="background:var(--primary); color:#fff; border-radius:4px; padding:0.15rem 0.4rem; font-size:0.68rem; font-weight:700;">AREA CROP</span>
-                  <span style="color:var(--text-muted); font-size:0.72rem;">Figure 1: Transformer Model Architecture (128 KB JPEG crop)</span>
-                </div>
-              </div>
-              <div style="font-size:0.72rem; color:var(--text-muted); margin-top:0.4rem;">
-                Right-click "Zocrates: Add to Context" auto-anchors the parent paper and switches scope to focal reading mode.
-              </div>
-            </div>
-          </article>
-
-          <!-- Bento 5: Rich Scholarly Presentation & Multimodal Figure Captioning (Span 12) -->
-          <article class="bento-card span-12">
-            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:1.75rem; align-items:center;">
-              <div>
-                <span class="bento-tag">LaTeX Math • Inline Paper Figures • VLM Captioning • Mermaid v11</span>
-                <h3>Rich Scholarly Presentation &amp; Multimodal Figure Enrichment</h3>
-                <p style="margin-top:0.6rem;">
-                  Academic communication demands more than plain text. Zocrates natively renders inline and block <strong>LaTeX equations via KaTeX</strong>, displays <strong>high-resolution figures extracted directly from your papers</strong> inside chat responses, and enriches uncaptioned diagrams with Vision-Language Model <code>&lt;synthetic_caption&gt;</code> blocks indexed in both ChromaDB and SQLite FTS5.
-                </p>
-                <p style="margin-top:0.6rem;">
-                  Complex taxonomies, biological pathways, and system architectures render as <strong>100% offline Mermaid diagrams</strong> with a non-destructive toggle to copy the raw diagram code into your manuscript.
-                </p>
-              </div>
-
-              <div class="interactive-widget">
-                <div class="widget-toolbar">
-                  <span style="font-size:0.78rem; font-weight:700; color:var(--text-main);">Interactive Mermaid Concept Map</span>
-                  <button type="button" id="btn-toggle-mermaid" class="popover-btn">Show Raw Mermaid Code</button>
-                </div>
-
-                <div id="mermaid-visual-view" style="display:flex; align-items:center; justify-content:space-around; gap:0.5rem; padding:1rem 0.5rem; flex-wrap:wrap;">
-                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--primary-soft); border:1px solid var(--primary); font-size:0.78rem; font-weight:700;">
-                    PDF / Note Ingestion
-                  </div>
-                  <span style="color:var(--accent); font-weight:700;">──►</span>
-                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--accent-soft); border:1px solid var(--accent); font-size:0.78rem; font-weight:700;">
-                    VLM &lt;synthetic_caption&gt;
-                  </div>
-                  <span style="color:var(--accent); font-weight:700;">──►</span>
-                  <div style="padding:0.6rem 0.9rem; border-radius:8px; background:var(--success-soft); border:1px solid var(--success); font-size:0.78rem; font-weight:700;">
-                    Chroma Vector + FTS5 Index
-                  </div>
-                </div>
-
-                <pre id="mermaid-code-view" style="display:none; background:var(--code-bg); color:#e2e8f0; padding:0.85rem; border-radius:8px; font-size:0.76rem; overflow-x:auto;">graph LR
-    A[PDF / Note Ingestion] --&gt; B[VLM &lt;synthetic_caption&gt;]
-    B --&gt; C[Chroma Vector + FTS5 Index]
-    C --&gt; D[Inline Figure Display in Chat]</pre>
-              </div>
-            </div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- ====================================================================
-         SECTION 5: LOCAL-FIRST PRIVACY, SECURITY & PRAGMATIC COMPUTE
-         ==================================================================== -->
-    <section id="privacy-security" class="section section-alt">
+    <section id="privacy-security" class="section">
       <div class="container">
         <div class="section-header">
           <span class="section-tag">Privacy, Security &amp; Compute Transparency</span>
@@ -1184,7 +968,216 @@
     </section>
 
     <!-- ====================================================================
-         SECTION 5: EFFORTLESS INSTALLATION (GITHUB RELEASES)
+         SECTION 5: THREE FLEXIBLE WAYS TO WORK (INTERACTIVE MODE EXPLORER)
+         ==================================================================== -->
+    <section id="modes" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-tag">Workflow Adaptability</span>
+          <h2 class="section-title">Three Flexible Ways to Work with Your Library</h2>
+          <p class="section-desc">
+            Every researcher has a distinct technical setup. Switch between modes below—or use all three simultaneously against the same local knowledge base.
+          </p>
+        </div>
+
+        <!-- Mode Selector Tabs -->
+        <div class="modes-tabs-nav" role="tablist">
+          <button type="button" class="mode-tab-btn active" data-mode="1" role="tab">
+            <span class="mode-tab-num">Mode 1 • Embedded Desktop</span>
+            <span class="mode-tab-title">Native Zotero Companion</span>
+            <span class="mode-tab-sub">Split-pane sidebar, PDF visual crops &amp; deep research controls</span>
+          </button>
+
+          <button type="button" class="mode-tab-btn" data-mode="2" role="tab">
+            <span class="mode-tab-num">Mode 2 • Filesystem &amp; Plain Text</span>
+            <span class="mode-tab-title">Open Markdown Bundles</span>
+            <span class="mode-tab-sub">Self-contained OKF v0.2 folders for direct agent exploration</span>
+          </button>
+
+          <button type="button" class="mode-tab-btn" data-mode="3" role="tab">
+            <span class="mode-tab-num">Mode 3 • External AI Coding Agents</span>
+            <span class="mode-tab-title">Local MCP Server Bridge</span>
+            <span class="mode-tab-sub">Connect Claude, Cursor, Pi &amp; others via standard MCP</span>
+          </button>
+        </div>
+
+        <!-- Mode 1 Panel -->
+        <div id="mode-panel-1" class="mode-panel active">
+          <div class="mode-details">
+            <span class="mode-scope-badge">✓ Scales to Thousands of Papers (Hybrid Search &amp; Outline Navigation)</span>
+            <h3>Mode 1: The Native Companion Inside Zotero</h3>
+            <p style="color:var(--text-secondary);">
+              Designed for researchers who want a deeply integrated desktop workspace without ever leaving Zotero's window.
+            </p>
+            <ul class="mode-feature-list">
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Embedded Split-Pane Workspace:</strong> Lives natively inside Zotero and synchronizes with 5 themes (Slate, AMOLED, Zotero Dark, Zotero Light, Sepia).</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Beyond Naive RAG (Combined Semantic &amp; Vectorless Reading):</strong> Blends hybrid vector/keyword search for broad exploratory queries with surgical, vectorless Table of Contents reading (<code>read_document(asset_id='sX')</code>) for targeted investigations—preserving complete arguments, unbroken mathematical proofs, and tables without chunk salad fragmentation.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Autonomous Academic Search:</strong> Navigates semantic and keyword indices, reads hierarchical outlines and section headings, and synthesizes the most relevant findings.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Micro-Focal PDF Reader Integration:</strong> Right-click highlighted passages or draw bounding-box area crops around figures and equations to inject them directly into chat.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>In-Depth Research Checkpoints &amp; Online Import:</strong> Conduct thorough cross-paper investigations with checkpoint controls and import novel Open Access papers in one click.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Save to Native Zotero Notes (User-Curated Memory):</strong> Save any message, synthesis, or entire research session as a native Zotero note. Saved notes are automatically indexed alongside PDFs into your local search engine, making previous research permanently searchable in future sessions.</div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="mode-visual-box">
+            <div style="color:var(--accent); font-weight:700; margin-bottom:0.65rem;">
+              // How Zocrates Investigates Your Research Questions
+            </div>
+            <pre style="white-space:pre-wrap; line-height:1.6; color:#cbd5e1;">1. Your Research Question &amp; Context
+   • Focus on specific papers, collections, or your whole library
+   • Right-click text selections or crop figures and formulas in Zotero's reader
+
+2. In-Depth Literature Investigation
+   • Reads paper structures, section headings, and full text
+   • Follows thematic links and connected literature across your library
+   • Extracts key methodology, evidence, and substantive arguments
+
+3. Rigorous Claim Verification &amp; Audit Table
+   • Passage-level grounding by default via calibrated AI decision models
+   • On-demand sentence-level micro-attribution highlighting exact supporting text
+   • Only attaches citation pills to claims backed by source text (with compound prompt support)
+   • Explore every claim, probability score, and quote in the Claim Verification Inspector
+   • Accounts for all consulted papers with complete transparency
+
+4. Scholar-Ready Synthesis
+   • Interactive Author-Year citation pills with live Evidence Peeks
+   • Clean mathematical formulas and inline paper figures
+   • Anticipates your next research questions with smart suggestions
+   • 1-click save to native Zotero notes for cross-session searchable memory</pre>
+          </div>
+        </div>
+
+        <!-- Mode 2 Panel -->
+        <div id="mode-panel-2" class="mode-panel">
+          <div class="mode-details">
+            <span class="mode-scope-badge">✓ Ideal for Focused Collections (Hundreds of Papers)</span>
+            <h3>Mode 2: Open Markdown Knowledge Bundles (OKF v0.2)</h3>
+            <p style="color:var(--text-secondary);">
+              For researchers who love plain text, Unix philosophy, and direct filesystem ownership. Point Cursor, Claude Code, Pi, or other favorite coding agent straight at your <code>corpus/</code> directory—zero external bridges required.
+            </p>
+            <ul class="mode-feature-list">
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Self-Contained Item Bundles:</strong> Every paper and Zotero note is converted into clean Markdown with YAML bibliographic frontmatter, extracted figures (<code>images/</code>), and tables (<code>tables/</code>).</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Out-of-the-Box Agent Navigation:</strong> Includes an auto-generated root <code>index.md</code> catalog and <code>AGENTS.md</code> structural guide so any coding agent understands your library immediately.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>100% Copy-Paste Portability:</strong> Engineered with self-contained relative paths (never hardcoding machine-specific file paths) so bundles can be moved across folders, operating systems, or machines without breaking links.</div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="mode-visual-box">
+            <div style="display:flex; justify-content:space-between; margin-bottom:0.6rem; color:var(--accent); font-weight:700;">
+              <span>📁 Interactive Bundle Explorer (Click a file)</span>
+              <span>OKF v0.2</span>
+            </div>
+            <div class="file-tree-interactive">
+              <div class="tree-root-label">📁 corpus/</div>
+              <div class="tree-item tree-depth-1 active" data-file="AGENTS.md">
+                <span class="tree-file-name"><span class="tree-guide">├──</span> 🤖 AGENTS.md</span>
+                <span class="tree-file-desc">LLM Navigation Guide</span>
+              </div>
+              <div class="tree-item tree-depth-1" data-file="index.md">
+                <span class="tree-file-name"><span class="tree-guide">├──</span> 🗂️ index.md</span>
+                <span class="tree-file-desc">Root Library Catalog</span>
+              </div>
+              <div class="tree-item tree-depth-1 tree-folder" data-file="document.md">
+                <span class="tree-file-name"><span class="tree-guide">└──</span> 📂 A8F92K1L/</span>
+                <span class="tree-file-desc">Paper Item Bundle</span>
+              </div>
+              <div class="tree-item tree-depth-2" data-file="document.md">
+                <span class="tree-file-name"><span class="tree-guide">    ├──</span> 📄 document.md</span>
+                <span class="tree-file-desc">YAML + Clean Markdown</span>
+              </div>
+              <div class="tree-item tree-depth-2" data-file="toc.json">
+                <span class="tree-file-name"><span class="tree-guide">    ├──</span> 📑 toc.json &amp; toc.md</span>
+                <span class="tree-file-desc">Section &amp; Asset Line Offsets</span>
+              </div>
+              <div class="tree-item tree-depth-2" data-file="item_relations.md">
+                <span class="tree-file-name"><span class="tree-guide">    └──</span> 🕸️ item_relations.md</span>
+                <span class="tree-file-desc">1-Hop Verified Neighborhood</span>
+              </div>
+            </div>
+            <pre id="tree-preview-content" class="tree-preview-box"># Zocrates OKF v0.2 Navigation Protocol for Coding Agents
+1. Inspect `index.md` to locate relevant attachment keys.
+2. Read `&lt;item_key&gt;/toc.md` or `toc.json` first for section line offsets (s0..sN) &amp; figure/table catalogs (f1..fN, t1..tN).
+3. Read targeted line ranges in `&lt;item_key&gt;/document.md` and traverse `item_relations.md` for 1-hop corroborated papers.</pre>
+          </div>
+        </div>
+
+        <!-- Mode 3 Panel -->
+        <div id="mode-panel-3" class="mode-panel">
+          <div class="mode-details">
+            <span class="mode-scope-badge">✓ Scales to Any Library Size • Zero Duplicate Memory</span>
+            <h3>Mode 3: Local Model Context Protocol (MCP) Server</h3>
+            <p style="color:var(--text-secondary);">
+              Give external AI coding tools and desktop assistants (<strong>Claude Desktop</strong>, <strong>Cursor</strong>, <strong>Pi</strong> or any other agentic application that supports the open Model Context Protocol) precision access to your entire Zotero library while you write code or draft manuscripts.
+            </p>
+            <ul class="mode-feature-list">
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Thin Local Bridge:</strong> Runs locally on your workstation over the open Model Context Protocol (<code>python -m zocrates.mcp</code>), allowing external AI assistants to talk to Zocrates with zero data duplication.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Comprehensive Library Access:</strong> External agents can search your library using natural language, inspect outlines, read specific sections, and explore related papers.</div>
+              </li>
+              <li>
+                <span class="check-bullet">✦</span>
+                <div><strong>Full Autonomy for Your Tools:</strong> External assistants run their own autonomous reasoning workflows without artificial constraints.</div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="mode-visual-box">
+            <div style="color:var(--accent); font-weight:700; margin-bottom:0.65rem;">
+              // Connect External Assistants via Model Context Protocol (MCP)
+            </div>
+            <pre style="white-space:pre-wrap; line-height:1.55; color:#cbd5e1;">{
+  "mcpServers": {
+    "zocrates": {
+      "command": "python",
+      "args": ["-m", "zocrates.mcp"]
+    }
+  }
+}
+
+── What This Enables in Claude, Cursor, Pi &amp; Other MCP Assistants ──
+• Semantic &amp; keyword search across your entire Zotero library
+• Inspect paper outlines, section headings, figures, and tables
+• Read targeted excerpts and full converted Markdown documents
+• Traverse verified citations and thematic paper relationships
+• Dedicated literature review prompts and library indexes</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         SECTION 6: EFFORTLESS INSTALLATION (GITHUB RELEASES)
          ==================================================================== -->
     <section id="installation" class="section">
       <div class="container">
@@ -1242,7 +1235,7 @@
     </section>
 
     <!-- ====================================================================
-         SECTION 6: THE ZOCRATES VALUE MATRIX (15-DIMENSION COMPARISON)
+         SECTION 7: THE ZOCRATES VALUE MATRIX (15-DIMENSION COMPARISON)
          ==================================================================== -->
     <section id="value-matrix" class="section section-alt">
       <div class="container">
@@ -1278,76 +1271,62 @@
             </thead>
             <tbody id="value-matrix-tbody">
               <tr>
-                <td class="dim-cell">Ways to Work</td>
-                <td class="native-cell">Manual reading across tabs and static collection folders.</td>
-                <td class="zocrates-cell"><strong>Three flexible modes:</strong> Native Zotero companion sidebar, open Markdown conversion engine (OKF v0.2), and local MCP server for external coding agents.</td>
-              </tr>
-              <tr>
-                <td class="dim-cell">Data Privacy &amp; Security</td>
-                <td class="native-cell">Local reference database on your computer; plaintext preference storage.</td>
-                <td class="zocrates-cell"><strong>100% local-first data with defense-in-depth security:</strong> Search indices, Markdown bundles, relation graphs, and chat histories live on your machine—fortified by 256-bit loopback auth, strict CORS, allowlist DOM sanitization, path containment, and encrypted Login Manager key storage.</td>
-              </tr>
-              <tr>
-                <td class="dim-cell">PDF Reading &amp; Excerpts</td>
-                <td class="native-cell">Highlighting and annotating text stored as static marks in PDFs.</td>
-                <td class="zocrates-cell"><strong>Interactive context excerpts:</strong> Right-click highlighted text or draw area boxes around figures and equations in Zotero's PDF reader to analyze them with multimodal AI.</td>
-              </tr>
-              <tr>
-                <td class="dim-cell">Scholarly Presentation</td>
-                <td class="native-cell">Plain unformatted text in notes or basic chat extensions.</td>
-                <td class="zocrates-cell"><strong>Rich native rendering:</strong> LaTeX mathematical expressions, inline high-res figures from your papers, interactive Mermaid diagrams (with code toggle), and syntax-highlighted code blocks.</td>
-              </tr>
-              <tr>
-                <td class="dim-cell">Online Literature Discovery</td>
-                <td class="native-cell">Manual searching on external websites, downloading PDFs, and dragging into Zotero.</td>
-                <td class="zocrates-cell"><strong>Agentic online search &amp; one-click import:</strong> Queries OpenAlex, Crossref, and Unpaywall, deduplicates against your local Zotero DB, stages verified Open Access PDFs, and imports directly into collections.</td>
-              </tr>
-              <tr>
                 <td class="dim-cell">Evidence &amp; Attribution</td>
                 <td class="native-cell">Manually searching open PDFs to verify assertions.</td>
                 <td class="zocrates-cell"><strong>Two-tier attribution &amp; Claim Verification Inspector:</strong> Passage-level grounding by default via calibrated AI decision models, fine-grained sentence micro-attribution on demand, compound bracket pruning, standalone Claim Verification Inspector window with probability scores and verbatim source evidence, exact section breadcrumbs, and 1-click reader jump.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Attribution Completeness</td>
                 <td class="native-cell">External AI search tools silently drop retrieved sources they don't cite.</td>
                 <td class="zocrates-cell"><strong>Complete Source Transparency (Zero Silently Dropped Sources):</strong> Transparently reports all direct evidence in <strong>Cited Sources</strong> and every other paper consulted during retrieval in an expandable <strong>Other Consulted Sources</strong> list.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Literature Retrieval</td>
                 <td class="native-cell">Basic keyword search in metadata or raw PDF text.</td>
                 <td class="zocrates-cell"><strong>Multi-step literature search:</strong> Combines semantic search, section-by-section outline navigation, and targeted passage reranking to find and synthesize the most relevant evidence across your library.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
+                <td class="dim-cell">Ways to Work</td>
+                <td class="native-cell">Manual reading across tabs and static collection folders.</td>
+                <td class="zocrates-cell"><strong>Three flexible modes:</strong> Native Zotero companion sidebar, open Markdown conversion engine (OKF v0.2), and local MCP server for external coding agents.</td>
+              </tr>              <tr>
+                <td class="dim-cell">Data Privacy &amp; Security</td>
+                <td class="native-cell">Local reference database on your computer; plaintext preference storage.</td>
+                <td class="zocrates-cell"><strong>100% local-first data with defense-in-depth security:</strong> Search indices, Markdown bundles, relation graphs, and chat histories live on your machine—fortified by 256-bit loopback auth, strict CORS, allowlist DOM sanitization, path containment, and encrypted Login Manager key storage.</td>
+              </tr>              <tr>
+                <td class="dim-cell">PDF Reading &amp; Excerpts</td>
+                <td class="native-cell">Highlighting and annotating text stored as static marks in PDFs.</td>
+                <td class="zocrates-cell"><strong>Interactive context excerpts:</strong> Right-click highlighted text or draw area boxes around figures and equations in Zotero's PDF reader to analyze them with multimodal AI.</td>
+              </tr>              <tr>
+                <td class="dim-cell">Scholarly Presentation</td>
+                <td class="native-cell">Plain unformatted text in notes or basic chat extensions.</td>
+                <td class="zocrates-cell"><strong>Rich native rendering:</strong> LaTeX mathematical expressions, inline high-res figures from your papers, interactive Mermaid diagrams (with code toggle), and syntax-highlighted code blocks.</td>
+              </tr>              <tr>
+                <td class="dim-cell">Online Literature Discovery</td>
+                <td class="native-cell">Manual searching on external websites, downloading PDFs, and dragging into Zotero.</td>
+                <td class="zocrates-cell"><strong>Agentic online search &amp; one-click import:</strong> Queries OpenAlex, Crossref, and Unpaywall, deduplicates against your local Zotero DB, stages verified Open Access PDFs, and imports directly into collections.</td>
+              </tr>              <tr>
                 <td class="dim-cell">Deep Research Investigation</td>
                 <td class="native-cell">Fixed limits that stop prematurely or run up unpredictable costs.</td>
                 <td class="zocrates-cell"><strong>Interactive research checkpoints:</strong> For complex investigations, Zocrates summarizes progress at major milestones, highlights open questions, and lets you choose whether to extend the search or synthesize findings immediately.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Document Understanding</td>
                 <td class="native-cell">Unindexed diagrams and dense two-column formulas locked in PDFs.</td>
                 <td class="zocrates-cell"><strong>Multi-engine conversion &amp; visual descriptions:</strong> Layout-aware parsing, synthetic figure descriptions for search indexing, structured paper outlines, and first-class Zotero notes.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Literature Relationships</td>
                 <td class="native-cell">Manually linking related items one by one in metadata.</td>
                 <td class="zocrates-cell"><strong>Strictly local deterministic relation graph:</strong> Generated 100% locally using deterministic algorithms (statistical keyphrases and hybrid retrieval with zero LLM calls). Corroborates semantic meaning with tags in an offline Canvas 2D visualizer.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Cross-Tool Extensibility</td>
                 <td class="native-cell">Data accessible only inside the Zotero desktop window.</td>
                 <td class="zocrates-cell"><strong>Local Model Context Protocol (MCP):</strong> Lets Claude Desktop, Cursor, Pi &amp; other MCP-compatible assistants search and read your library with zero duplicate memory.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Adaptive Context Compaction</td>
                 <td class="native-cell">Stateless reference manager or unmanaged context that exceeds token limits and slows down.</td>
                 <td class="zocrates-cell"><strong>Autonomous post-turn context compaction:</strong> Intelligent rolling summarization consolidates earlier conversational turns in the background while keeping recent turns verbatim, thus keeping marathon research sessions fast, responsive, and within model token budgets.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">User-Curated Long-Term Memory</td>
                 <td class="native-cell">Chat insights lost upon closing the window; notes disconnected from AI tools.</td>
                 <td class="zocrates-cell"><strong>Native Zotero Note Memory:</strong> Save individual answers or entire sessions as native Zotero notes. Notes are automatically converted and indexed into your local search engine, making previous research permanently searchable in future sessions.</td>
-              </tr>
-              <tr>
+              </tr>              <tr>
                 <td class="dim-cell">Cross-Device Portability</td>
                 <td class="native-cell">Syncs PDFs and metadata, but external AI tools require cloud re-uploads or hours of re-indexing on every new workstation.</td>
                 <td class="zocrates-cell"><strong>Instant Copy-Paste Portability:</strong> Simply copy the <code>zocrates-data</code> directory to another synced computer (Linux, macOS, Windows). Fully portable relative links and content verification guarantee zero re-indexing, zero re-conversion, and instant session continuity out of the box.</td>
@@ -1379,9 +1358,9 @@
           <h4>Product</h4>
           <ul>
             <li><a href="#commitments">Core Commitments</a></li>
-            <li><a href="#modes">Workflows</a></li>
-            <li><a href="#agentic">Agentic Engine</a></li>
             <li><a href="#capabilities">Academic Rigor</a></li>
+            <li><a href="#agentic">Agentic Engine</a></li>
+            <li><a href="#modes">Workflows</a></li>
             <li><a href="#value-matrix">Value Matrix</a></li>
             <!-- <li><a href="#pricing-preview">Pricing (Coming Soon)</a></li> -->
           </ul>
