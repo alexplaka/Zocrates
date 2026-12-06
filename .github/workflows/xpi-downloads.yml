@@ -2,8 +2,8 @@ name: XPI Download Stats
 
 # Computes the all-time zocrates.xpi download count across every release
 # (update.json auto-check traffic is excluded) and publishes it as a
-# shields.io endpoint JSON on the `badges` branch, mirroring the
-# coverage badge pipeline in test.yml.
+# shields.io endpoint JSON plus a cumulative daily time-series CSV on the
+# `badges` branch, mirroring the coverage badge pipeline in test.yml.
 
 on:
   push:
@@ -37,6 +37,7 @@ jobs:
         run: |
           python3 -c '
           import json, os, urllib.request
+          from datetime import datetime, timezone
 
           repo = os.environ["GITHUB_REPOSITORY"]
           token = os.environ["GH_TOKEN"]
@@ -65,10 +66,12 @@ jobs:
           }
           with open("/tmp/xpi-downloads-endpoint.json", "w") as out:
               json.dump(endpoint, out, indent=2)
+          with open("/tmp/xpi-downloads-row.txt", "w") as out:
+              out.write(f"{datetime.now(timezone.utc).date().isoformat()},{total}\n")
           print(f"XPI downloads across all releases: {total}")
           '
 
-      - name: Publish badge to badges branch
+      - name: Publish badge and CSV history to badges branch
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
@@ -79,11 +82,39 @@ jobs:
               git checkout --orphan badges
               git rm -rf . >/dev/null 2>&1 || true
           fi
+
+          # Merge today's row into the cumulative daily time-series CSV.
+          # Re-running on the same day updates that day's row instead of
+          # appending a duplicate.
+          python3 -c '
+          import os
+          from datetime import datetime, timezone
+
+          csv_path = "downloads_history.csv"
+          today = datetime.now(timezone.utc).date().isoformat()
+          with open("/tmp/xpi-downloads-row.txt") as f:
+              row = f.read().strip()
+
+          rows = []
+          if os.path.exists(csv_path):
+              with open(csv_path) as f:
+                  rows = [line.rstrip("\n") for line in f if line.strip()]
+          rows = [r for r in rows if not r.startswith(today + ",")]
+          if rows and rows[0] != "date,xpi_downloads":
+              rows.insert(0, "date,xpi_downloads")
+          if not rows:
+              rows = ["date,xpi_downloads"]
+          rows.append(row)
+
+          with open(csv_path, "w") as f:
+              f.write("\n".join(rows) + "\n")
+          '
+
           cp /tmp/xpi-downloads-endpoint.json xpi_downloads.json
-          git add xpi_downloads.json
+          git add xpi_downloads.json downloads_history.csv
           if git diff --staged --quiet; then
-              echo "XPI downloads badge has not changed."
+              echo "Nothing changed (badge value and history unchanged)."
           else
-              git commit -m "Update XPI downloads badge [skip ci]"
+              git commit -m "Update XPI downloads badge and history [skip ci]"
               git push origin badges
           fi
