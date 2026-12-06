@@ -1,0 +1,88 @@
+name: XPI Download Stats
+
+# Computes the all-time zocrates.xpi download count across every release
+# (update.json auto-check traffic is excluded) and publishes it as a
+# shields.io endpoint JSON on the `badges` branch, mirroring the
+# coverage badge pipeline in test.yml.
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  schedule:
+    - cron: "23 4 * * *" # Daily ~04:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  xpi-downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sum XPI downloads across all releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -c '
+          import json, os, urllib.request
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases?per_page=100",
+              headers={
+                  "Authorization": f"Bearer {os.environ[\"GH_TOKEN\"]}",
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "zocrates-xpi-download-stats",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              releases = json.load(resp)
+
+          total = sum(
+              asset["download_count"]
+              for release in releases
+              for asset in release.get("assets", [])
+              if asset.get("name", "").endswith(".xpi")
+          )
+          endpoint = {
+              "schemaVersion": 1,
+              "label": "XPI Downloads",
+              "message": str(total),
+              "color": "brightgreen",
+          }
+          with open("/tmp/xpi-downloads-endpoint.json", "w") as out:
+              json.dump(endpoint, out, indent=2)
+          print(f"XPI downloads across all releases: {total}")
+          '
+
+      - name: Publish badge to badges branch
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin badges; then
+              git fetch origin badges
+              git checkout -B badges origin/badges
+          else
+              git checkout --orphan badges
+              git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/xpi-downloads-endpoint.json xpi_downloads.json
+          git add xpi_downloads.json
+          if git diff --staged --quiet; then
+              echo "XPI downloads badge has not changed."
+          else
+              git commit -m "Update XPI downloads badge [skip ci]"
+              git push origin badges
+          fi
