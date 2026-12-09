@@ -2771,6 +2771,122 @@ async function runTests() {
       else delete env.window.katex;
     }
   });
+
+  // 49. renderRichContent: escaping covers all text-mode commands, not just \text{}
+  test("renderRichContent: escapes underscores in \\textbf{} and other text-mode commands", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // KaTeX 0.16.9 rejects '_' inside every text-mode command; each must escape to render
+      const commands = [
+        "\\textbf{HAS_ENTITY}",
+        "\\textit{a_b}",
+        "\\texttt{a_b}",
+        "\\textrm{a_b}",
+        "\\textsf{a_b}",
+        "\\textup{a_b}",
+        "\\textnormal{a_b}",
+        "\\textmd{a_b}",
+      ];
+      for (const cmd of commands) {
+        const html = claims.renderRichContent(`$$${cmd}$$`);
+        assert.ok(!html.includes("katex-error"), `${cmd} must not render as KaTeX error styling`);
+        assert.ok(html.includes("katex-display"), `${cmd} must render through KaTeX as block math`);
+      }
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 50. renderRichContent: nested inline math inside \text{} keeps its real subscript
+  test("renderRichContent: preserves nested inline math inside \\text{}", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // KaTeX supports inline math ($...$) inside \text{}; '_' there is a real subscript,
+      // so the escaping helper must leave $-delimited segments untouched.
+      const html = claims.renderRichContent("$$\\text{rate $x_i$}$$");
+
+      assert.ok(!html.includes("katex-error"), "Nested inline math inside \\text{} must render without KaTeX error styling");
+      assert.ok(html.includes("<msub") || html.includes("msupsub"), "Nested $x_i$ must keep its subscript markup (underscore must not be escaped)");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 51. renderRichContent: nested-brace groups are intentionally out of scope
+  test("renderRichContent: nested-brace groups keep the previous failing behaviour", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // [^{}]* cannot match groups with nested braces, so the unescaped '_' still fails
+      // there exactly as before (documented boundary, not a new regression).
+      const html = claims.renderRichContent("$$\\text{a_b{c}}$$");
+
+      assert.ok(html.includes("katex-error"), "Nested-brace groups with unescaped '_' must keep the existing KaTeX error styling");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 52. renderRichContent: math-mode and non-text commands are never escaped
+  test("renderRichContent: leaves math-mode and non-text commands untouched", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const html = claims.renderRichContent("$$\\mathrm{a_b} + \\mathbf{c_d} + \\textstyle{x_1} + \\textcolor{red}{a_b}$$");
+
+      assert.ok(!html.includes("katex-error"), "Math-mode subscripts must render without KaTeX error styling");
+      assert.ok(/<msub|msupsub/.test(html), "Math-mode subscripts must keep their subscript markup (underscores must not be escaped)");
+      assert.ok(html.includes("\\mathrm{a_b}"), "KaTeX TeX annotation must contain the unescaped math-mode source");
+      assert.ok(html.includes("\\textstyle{x_1}"), "KaTeX TeX annotation must contain the unescaped \\textstyle source");
+      assert.ok(html.includes("\\textcolor{red}{a_b}"), "KaTeX TeX annotation must contain the unescaped \\textcolor source");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 53. escapeTextModeUnderscores: pure-function contract
+  test("escapeTextModeUnderscores: pure-function contract", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a_b}"), "\\text{a\\_b}");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{HAS\\_ENTITY}"), "\\text{HAS\\_ENTITY}", "Already escaped underscores must not be double-escaped");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate $x_i$}"), "\\text{rate $x_i$}", "Nested inline math must be left untouched");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a $x_i$ b_y $z_1$}"), "\\text{a $x_i$ b\\_y $z_1$}", "Split parity must handle multiple math segments in one group");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{cost \\$a_b\\$}"), "\\text{cost \\$a\\_b\\$}", "Escaped dollars (\\$) must not be misread as a nested-math segment");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\mathrm{a_b}"), "\\mathrm{a_b}", "Math-mode commands must be left untouched");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\textstyle{x_1}"), "\\textstyle{x_1}", "Non-text-mode commands must be left untouched");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text {a_b}"), "\\text {a\\_b}", "Space before the brace must still match");
+    assert.doesNotThrow(() => claims.escapeTextModeUnderscores(null), "null input must not throw");
+    assert.doesNotThrow(() => claims.escapeTextModeUnderscores(undefined), "undefined input must not throw");
+    assert.strictEqual(claims.escapeTextModeUnderscores(null), "");
+    assert.strictEqual(claims.escapeTextModeUnderscores(undefined), "");
+
+    const sidebar = require("../../zotero-plugin/addon/sidebar.js");
+    // The two helper copies live at different indent depths (top-level vs IIFE), so compare
+    // whitespace-normalized source: any logic drift between the copies must fail here.
+    // (fn.toString() excludes the preceding header comment, so comment drift is caught by
+    // review only.)
+    const normalizeSource = (fn) => fn.toString().replace(/\s+/g, " ").trim();
+    assert.strictEqual(
+      normalizeSource(claims.escapeTextModeUnderscores),
+      normalizeSource(sidebar.escapeTextModeUnderscores),
+      "Duplicated helper copies must stay identical (modulo indentation)"
+    );
+  });
 }
 
 if (require.main === module) {

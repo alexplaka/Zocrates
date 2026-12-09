@@ -359,6 +359,26 @@
     }
   }
 
+  // KaTeX rejects '_' inside text-mode commands (\text, \textbf, \textit, \texttt,
+  // \textrm, \textsf, \textmd, \textup, \textnormal): subscripts are invalid in text
+  // mode, and real LaTeX errors there too. Escape unescaped underscores so content like
+  // \text{[:HAS_ENTITY]} renders instead of failing. Nested inline math ($...$) inside the
+  // group is left untouched, because KaTeX supports it there and '_' is a real subscript.
+  // Groups containing nested braces are deliberately not matched, so an unescaped '_'
+  // inside them still fails exactly as before. Keep byte-identical with the sibling copy.
+  function escapeTextModeUnderscores(math) {
+    return String(math == null ? "" : math).replace(
+      /\\text(?:bf|it|tt|rm|sf|md|up|normal)?\s*\{([^{}]*)\}/g,
+      (match, group) => {
+        const fixed = group
+          .split(/((?<!\\)\$[^$]*\$)/)
+          .map((part, index) => (index % 2 === 1 ? part : part.replace(/(?<!\\)_/g, "\\_")))
+          .join("");
+        return match.slice(0, match.lastIndexOf("{") + 1) + fixed + "}";
+      }
+    );
+  }
+
   function renderRichContent(rawText, isBlock = false) {
     if (!rawText && rawText !== 0) return "";
     let text = String(rawText).trim();
@@ -414,11 +434,7 @@
       let renderedMath = "";
       if (katexLib && typeof katexLib.renderToString === "function") {
         try {
-          // KaTeX rejects '_' inside \text{...} (subscript is invalid in text mode; real LaTeX
-          // errors too). Escape unescaped underscores so content like \text{[:HAS_ENTITY]}
-          // renders instead of showing KaTeX error styling. [^{}]* intentionally skips nested
-          // braces; those still show error styling as before (no regression).
-          const safeMath = math.replace(/\\text\s*\{([^{}]*)\}/g, (m) => m.replace(/(?<!\\)_/g, "\\_"));
+          const safeMath = escapeTextModeUnderscores(math);
           renderedMath = katexLib.renderToString(safeMath, {
             displayMode: type === 'block',
             throwOnError: false
@@ -1689,6 +1705,7 @@
       renderTable: renderTableRows,
       renderTableRows,
       buildHighlightedPassage,
+      escapeTextModeUnderscores,
       renderRichContent,
       sanitizeHTML,
       formatSourceAuthorYear,

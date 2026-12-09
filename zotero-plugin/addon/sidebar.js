@@ -5929,6 +5929,26 @@ document.addEventListener("click", (e) => {
   } catch (_) {}
 });
 
+// KaTeX rejects '_' inside text-mode commands (\text, \textbf, \textit, \texttt,
+// \textrm, \textsf, \textmd, \textup, \textnormal): subscripts are invalid in text
+// mode, and real LaTeX errors there too. Escape unescaped underscores so content like
+// \text{[:HAS_ENTITY]} renders instead of failing. Nested inline math ($...$) inside the
+// group is left untouched, because KaTeX supports it there and '_' is a real subscript.
+// Groups containing nested braces are deliberately not matched, so an unescaped '_'
+// inside them still fails exactly as before. Keep byte-identical with the sibling copy.
+function escapeTextModeUnderscores(math) {
+  return String(math == null ? "" : math).replace(
+    /\\text(?:bf|it|tt|rm|sf|md|up|normal)?\s*\{([^{}]*)\}/g,
+    (match, group) => {
+      const fixed = group
+        .split(/((?<!\\)\$[^$]*\$)/)
+        .map((part, index) => (index % 2 === 1 ? part : part.replace(/(?<!\\)_/g, "\\_")))
+        .join("");
+      return match.slice(0, match.lastIndexOf("{") + 1) + fixed + "}";
+    }
+  );
+}
+
 function formatMarkdown(text, citationPlaceholders = []) {
   if (!text) return "";
 
@@ -6082,11 +6102,7 @@ function formatMarkdown(text, citationPlaceholders = []) {
     let mathHtml;
     try {
       if (typeof window.katex !== 'undefined') {
-        // KaTeX rejects '_' inside \text{...} (subscript is invalid in text mode; real LaTeX
-        // errors too). Escape unescaped underscores so content like \text{[:HAS_ENTITY]}
-        // renders instead of falling back to raw text. [^{}]* intentionally skips nested
-        // braces; those still fall back to raw text as before (no regression).
-        const safeMath = item.math.replace(/\\text\s*\{([^{}]*)\}/g, (m) => m.replace(/(?<!\\)_/g, "\\_"));
+        const safeMath = escapeTextModeUnderscores(item.math);
         mathHtml = window.katex.renderToString(safeMath, {
           displayMode: item.type === 'block',
           throwOnError: true
@@ -16033,6 +16049,7 @@ if (typeof module !== "undefined" && module.exports) {
     computeTurnTokens,
     formatCostUsd,
     extractMessageTitle,
+    escapeTextModeUnderscores,
     formatMarkdown,
     appendMessageDOM,
     formatMarkdownForNote,

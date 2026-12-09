@@ -251,6 +251,88 @@ async function runTests() {
     }
   });
 
+  // 4d. KaTeX Text-Mode Underscore Escaping across all text-mode commands
+  test("formatMarkdown: escapes underscores in \\textbf{} and other text-mode commands", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // KaTeX 0.16.9 rejects '_' inside every text-mode command; each must escape to render
+      const commands = [
+        "\\textbf{HAS_ENTITY}",
+        "\\textit{a_b}",
+        "\\texttt{a_b}",
+        "\\textrm{a_b}",
+        "\\textsf{a_b}",
+        "\\textup{a_b}",
+        "\\textnormal{a_b}",
+        "\\textmd{a_b}",
+      ];
+      for (const cmd of commands) {
+        const rendered = sidebar.formatMarkdown(`$$${cmd}$$`);
+        assert.ok(!rendered.includes("$$"), `Raw block-math delimiters must not remain for ${cmd}`);
+        assert.ok(rendered.includes("katex-display"), `${cmd} must render through KaTeX, not fall back to raw math`);
+      }
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4e. Nested inline math inside \text{} must keep its real subscript
+  test("formatMarkdown: preserves nested inline math inside \\text{}", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // KaTeX supports inline math ($...$) inside \text{}; '_' there is a real subscript,
+      // so the escaping helper must leave $-delimited segments untouched.
+      const rendered = sidebar.formatMarkdown("$$\\text{rate $x_i$}$$");
+
+      assert.ok(rendered.includes("katex-display"), "Block math with nested inline math must render through KaTeX");
+      assert.ok(rendered.includes("<msub") || rendered.includes("msupsub"), "Nested $x_i$ must keep its subscript markup (underscore must not be escaped)");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4f. Nested-brace groups are intentionally out of scope: the existing fallback applies
+  test("formatMarkdown: nested-brace groups still fall back to raw text", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // [^{}]* cannot match groups with nested braces, so the underscore still makes KaTeX
+      // throw (throwOnError: true) and formatMarkdown keeps its raw-text fallback.
+      const rendered = sidebar.formatMarkdown("$$\\text{a_b{c}}$$");
+
+      assert.ok(rendered.includes("$$"), "Nested-brace group must fall back to raw delimited math text");
+      assert.ok(rendered.includes("\\text{a_b{c}}"), "Nested-brace group must keep the raw math source in the fallback output");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4g. Math-mode commands are untouched by the text-mode escaping
+  test("formatMarkdown: math-mode content is untouched", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const rendered = sidebar.formatMarkdown("$$\\mathrm{a_b} + \\mathbf{c_d}$$");
+
+      assert.ok(rendered.includes("katex-display"), "Math-mode subscripts must render through KaTeX");
+      assert.ok(/<msub|msupsub/.test(rendered), "Math-mode subscripts must keep their subscript markup (underscores must not be escaped)");
+      assert.ok(rendered.includes("\\mathrm{a_b}"), "KaTeX TeX annotation must contain the unescaped math-mode source");
+      assert.ok(!rendered.includes("$$"), "Rendered math-mode output must not contain raw block-math delimiters");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
   // 5. Mermaid SVG Sanitization
   test("sanitizeMermaidSvg: strips <script> tags and on* handlers while preserving diagram structure", () => {
     const dangerousSvg = [
