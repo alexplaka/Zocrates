@@ -2609,6 +2609,131 @@ async function runTests() {
     assert.strictEqual(readerBtn2, undefined, "Row with has_attachment: false MUST NOT render '📖 Open in Reader' button");
     assert.ok(libBtn2, "Row with has_attachment: false MUST still render '📁 Select in Library' button");
   });
+
+  // 43. formatMarkdown: renderer.code must not capture an enclosing call's arguments
+  test("formatMarkdown: renders indented code blocks after a 2-arg call without throwing", () => {
+    // formatMessageContent() calls formatMarkdown(text, citationPlaceholders) with 2 args, and
+    // the marked renderer singleton is configured on the FIRST formatMarkdown call in the
+    // process. A renderer closing over `arguments` therefore permanently captures that first
+    // call's citation-placeholder array, which throws on `.trim()` for indented (lang-less)
+    // code tokens. Force a fresh configuration here so the capture hazard is exercised no
+    // matter which earlier test already latched window._markedConfigured.
+    const origConfigured = window._markedConfigured;
+    window._markedConfigured = false;
+    let out;
+    try {
+      sidebar.formatMarkdown("# Heading", []);
+      out = sidebar.formatMarkdown("| a | b |\n| --- | --- |\n    ],\n)");
+    } finally {
+      window._markedConfigured = origConfigured;
+    }
+
+    assert.ok(out.includes("<table"), "Markdown table must co-render with the indented code block");
+    assert.ok(out.includes("code-block-wrapper"), "Indented code block must render through the code renderer");
+    assert.ok(out.includes("],"), "Indented code content must be preserved");
+  });
+
+  // 44. formatMarkdown: fenced and indented code blocks share the same renderer path
+  test("formatMarkdown: fenced and indented code blocks render with language parity", () => {
+    const fenced = sidebar.formatMarkdown("```python\nprint(1)\n```");
+    assert.ok(fenced.includes("code-block-wrapper"), "Fenced block must render a wrapper");
+    assert.ok(fenced.includes("hljs python"), "Fenced python block must be labelled python");
+    assert.ok(fenced.includes("print(1)"), "Fenced code content must be preserved");
+
+    const indented = sidebar.formatMarkdown("para\n\n    indented()\n");
+    assert.ok(indented.includes("code-block-wrapper"), "Indented block must render a wrapper");
+    assert.ok(indented.includes("indented()"), "Indented code content must be preserved");
+    assert.ok(indented.includes('<span class="code-lang-label">code</span>'), "Indented block must use the default 'code' language label");
+    assert.ok(indented.includes('class="hljs code"'), "Indented block must carry the default hljs code class");
+  });
+
+  // 45. showEvidencePopover: table quote followed by a truncated indented listing still opens
+  test("showEvidencePopover: opens for a quote containing a table plus indented code", () => {
+    sidebar.closeEvidencePopover();
+
+    const pill = createMockElement("span");
+    pill.className = "citation-pill";
+    pill.setAttribute("data-citation-idx", "8");
+    pill.setAttribute("data-citation-occ", "3");
+
+    const citation = {
+      index: 8,
+      title: "PDF",
+      authors: "A & B",
+      year: 2025,
+      section: "Report Structure",
+      quote: "| a | b |\n| --- | --- |\n    ],\n)",
+      item_key: "K1",
+      attachment_key: "A1",
+      support_probability: 0.98,
+    };
+
+    try {
+      sidebar.showEvidencePopover(pill, citation);
+
+      const popover = document.body.querySelector(".evidence-popover");
+      assert.ok(popover, "Popover must open for a quote with an indented code block");
+      const body = popover.querySelector(".evidence-popover-body");
+      assert.ok(body, "Quote body must be rendered");
+      const quoteCell = popover.querySelector(".evidence-popover-quote");
+      assert.ok(quoteCell, "Quote cell must be rendered");
+      assert.ok(quoteCell.innerHTML.includes("code-block-wrapper"), "Quote cell must render the indented code block");
+      assert.ok(quoteCell.innerHTML.includes("<table"), "Quote cell must render the markdown table alongside the code block");
+    } finally {
+      sidebar.closeEvidencePopover();
+    }
+  });
+
+  // 46. showEvidencePopover: fail-open guards when formatMarkdown throws
+  test("showEvidencePopover: opens and falls back to plain text when marked.parse throws", () => {
+    sidebar.closeEvidencePopover();
+
+    const pill = createMockElement("span");
+    pill.className = "citation-pill";
+    pill.setAttribute("data-citation-idx", "2");
+    pill.setAttribute("data-citation-occ", "1");
+
+    const plainText = "Plain evidence quote that must survive a parser failure.";
+    const quote = "<script>alert(1)</script>" + plainText;
+    const citation = {
+      index: 2,
+      title: "Guard Paper",
+      authors: "Guard & Rail",
+      year: 2024,
+      section: "Methods <img src=x onerror=alert(1)>",
+      quote: quote,
+      item_key: "K2",
+      support_probability: 0.9,
+    };
+
+    const origMarked = window.marked;
+    const origConfigured = window._markedConfigured;
+    window.marked = { parse: () => { throw new Error("boom"); } };
+    window._markedConfigured = true;
+
+    try {
+      sidebar.showEvidencePopover(pill, citation);
+
+      const popover = document.body.querySelector(".evidence-popover");
+      assert.ok(popover, "Popover must still open when formatMarkdown throws");
+
+      const quoteCell = popover.querySelector(".evidence-popover-quote");
+      assert.ok(quoteCell, "Quote cell must exist");
+      assert.ok(quoteCell.textContent.includes(plainText), "Quote cell must fall back to the plain quote text");
+
+      const secBadge = popover.querySelector(".evidence-popover-section-badge");
+      assert.ok(secBadge, "Section badge must still render");
+      assert.ok(secBadge.textContent.includes("Methods"), "Section badge must fall back to plain text");
+
+      // The plain-text fallback paths must not resurrect markup as live DOM nodes
+      assert.strictEqual(popover.querySelector("script"), null, "Fallback quote must not create a <script> element");
+      assert.strictEqual(popover.querySelector("img"), null, "Fallback section badge must not create an <img> element");
+    } finally {
+      window.marked = origMarked;
+      window._markedConfigured = origConfigured;
+      sidebar.closeEvidencePopover();
+    }
+  });
 }
 
 if (require.main === module) {

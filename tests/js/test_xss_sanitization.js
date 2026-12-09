@@ -215,6 +215,42 @@ async function runTests() {
     assert.ok(rendered.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "Script tag in formula must be HTML escaped");
   });
 
+  // 4b. KaTeX Text-Mode Underscore Escaping
+  test("formatMarkdown: renders underscores inside \\text{} instead of falling back to raw math", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // '_' is invalid in KaTeX text mode, which previously threw and fell back to raw '$$...$$'
+      const rendered = sidebar.formatMarkdown("$$\\text{(:Chunk)} \\longleftrightarrow \\text{[:HAS_ENTITY]} \\longleftrightarrow \\text{(:Entity)}$$");
+
+      assert.ok(!rendered.includes("$$"), "Rendered output must not contain raw block-math delimiters");
+      assert.ok(rendered.includes("katex-display"), "Block math must render through KaTeX");
+      assert.ok(rendered.includes("HAS_ENTITY"), "Text-mode content must be preserved verbatim");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4c. KaTeX Text-Mode Double-Escape Guard
+  test("formatMarkdown: does not double-escape already escaped underscores inside \\text{}", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const rendered = sidebar.formatMarkdown("$\\text{HAS\\_ENTITY}$");
+
+      assert.ok(rendered.includes("katex"), "Pre-escaped text-mode math must still render through KaTeX");
+      assert.ok(!rendered.includes("$\\text{"), "Must not fall back to raw math text");
+      assert.ok(rendered.includes("HAS_ENTITY"), "Escaped underscore in \\text{} must render as literal '_'");
+      assert.ok(!rendered.includes("newline"), "Escaped underscore must not be turned into a LaTeX line break");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
   // 5. Mermaid SVG Sanitization
   test("sanitizeMermaidSvg: strips <script> tags and on* handlers while preserving diagram structure", () => {
     const dangerousSvg = [

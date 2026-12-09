@@ -5965,9 +5965,10 @@ function formatMarkdown(text, citationPlaceholders = []) {
       const safeTitle = escapeHTML(title || "");
       return `<img src="${safeSrc}" alt="${safeAlt}" title="${safeTitle}" loading="lazy" style="max-width: 100%; height: auto; border-radius: 6px; margin: 12px 0; display: block; border: 1px solid var(--border);" />`;
     };
-    renderer.code = (token) => {
-      let codeText = (typeof token === 'object' && token.text !== undefined) ? token.text : (token || "");
-      let rawLang = (typeof token === 'object' && token.lang !== undefined) ? token.lang : (arguments[1] || "");
+    renderer.code = function(token, legacyLang) {
+      const isObj = token && typeof token === "object";
+      let codeText = String((isObj && token.text !== undefined) ? token.text : (token ?? ""));
+      let rawLang = isObj ? token.lang : legacyLang;
       let language = (rawLang || "").trim().toLowerCase();
 
       // Common language alias resolution
@@ -6081,7 +6082,12 @@ function formatMarkdown(text, citationPlaceholders = []) {
     let mathHtml;
     try {
       if (typeof window.katex !== 'undefined') {
-        mathHtml = window.katex.renderToString(item.math, {
+        // KaTeX rejects '_' inside \text{...} (subscript is invalid in text mode; real LaTeX
+        // errors too). Escape unescaped underscores so content like \text{[:HAS_ENTITY]}
+        // renders instead of falling back to raw text. [^{}]* intentionally skips nested
+        // braces; those still fall back to raw text as before (no regression).
+        const safeMath = item.math.replace(/\\text\s*\{([^{}]*)\}/g, (m) => m.replace(/(?<!\\)_/g, "\\_"));
+        mathHtml = window.katex.renderToString(safeMath, {
           displayMode: item.type === 'block',
           throwOnError: true
         });
@@ -6613,7 +6619,12 @@ function showEvidencePopover(pill, citation) {
     if (sec) {
       const secDiv = document.createElementNS(XHTMLNS, "div");
       secDiv.className = "evidence-popover-section-badge";
-      const formattedSec = formatMarkdown(`§ ${sec}`).trim().replace(/^<p>([\s\S]*?)<\/p>$/i, "$1").trim();
+      let formattedSec;
+      try {
+        formattedSec = formatMarkdown(`§ ${sec}`).trim().replace(/^<p>([\s\S]*?)<\/p>$/i, "$1").trim();
+      } catch (_) {
+        formattedSec = escapeHTML(`§ ${sec}`);
+      }
       secDiv.innerHTML = formattedSec;
       badgesRow.appendChild(secDiv);
     }
@@ -6640,7 +6651,11 @@ function showEvidencePopover(pill, citation) {
     if (hasValidSentenceAttr) {
       quoteToRender = buildHighlightedPassage(quote, existingSentenceAttr.spans, existingSentenceAttr.supporting_indices || []);
     }
-    quoteDiv.innerHTML = formatMarkdown(quoteToRender);
+    try {
+      quoteDiv.innerHTML = formatMarkdown(quoteToRender);
+    } catch (_) {
+      quoteDiv.textContent = quoteToRender;
+    }
     quoteDiv.querySelectorAll("span[data-attr-highlight-tr]").forEach(marker => {
       const trEl = marker.closest("tr");
       if (trEl) trEl.classList.add("sentence-attr-highlight");
