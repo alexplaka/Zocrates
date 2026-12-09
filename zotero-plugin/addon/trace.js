@@ -93,6 +93,40 @@
     const meta = data?.metadata || {};
 
     const modelName = meta.model || "Dialogue Agent";
+
+    // `meta.model` is the model of the last assistant event with a model_version, so in
+    // multi-agent turns it names only that one agent (typically the synthesizer). The turn
+    // also carries the authoritative role -> model map, so surface it on the badge tooltip.
+    const roleLabels = {
+      coordinator: "Dialogue Agent",
+      coordinator_agent: "Dialogue Agent",
+      library_search: "Library Search",
+      library_search_agent: "Library Search",
+      library_synthesizer: "Library Synthesis",
+      library_synthesizer_agent: "Library Synthesis",
+      online_search: "Online Discovery",
+      online_search_agent: "Online Discovery",
+      online_synthesizer: "Discovery Synthesis",
+      online_synthesizer_agent: "Discovery Synthesis",
+    };
+    const isInternalNode = (key) => {
+      const k = String(key).toLowerCase();
+      return k.endsWith("_node") || k.endsWith("_router") || k.endsWith("_checkpoint") || k.startsWith("checkpoint_") || k.includes("checkpoint") || k === "system" || k === "user";
+    };
+    const turnAgentModels = meta.agent_models || meta.usage?.agent_models || null;
+    let modelTooltip = "";
+    let distinctModelCount = 0;
+    if (turnAgentModels && typeof turnAgentModels === "object") {
+      const entries = Object.entries(turnAgentModels).filter(([key, value]) => value && !isInternalNode(key));
+      distinctModelCount = new Set(entries.map(([, value]) => value)).size;
+      if (entries.length > 0) {
+        modelTooltip = `Models used this turn:\n${entries.map(([key, value]) => `${roleLabels[key] || key}: ${value}`).join("\n")}`;
+      }
+    }
+
+    // A single model id cannot name a multi-model turn, so replace it with a count instead of
+    // adding another badge (keeps the header width flat); the tooltip carries the detail.
+    const modelBadgeText = distinctModelCount > 1 ? `${distinctModelCount} models` : modelName;
     const durationStr = meta.duration ? `${meta.duration}s` : "";
     const totalTokens = meta.usage?.total_tokens ? Number(meta.usage.total_tokens).toLocaleString() : null;
 
@@ -250,7 +284,7 @@
             <span>⚡</span> Zocrates — Execution Trace
           </h2>
           <div class="header-stats">
-            <span class="stat-badge">${esc(modelName)}</span>
+            <span class="stat-badge"${modelTooltip ? ` title="${esc(modelTooltip)}"` : ""}>${esc(modelBadgeText)}</span>
             ${durationStr ? `<span class="stat-badge">⏱️ ${esc(durationStr)}</span>` : ""}
             ${totalTokens ? `<span class="stat-badge tokens">🔤 ${esc(totalTokens)} tokens</span>` : ""}
             <span class="stat-badge cost" title="Turn Cost (Exact: ${esc(exactCostStr)})">💵 ${esc(costStr)}</span>
