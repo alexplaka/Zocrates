@@ -2734,6 +2734,43 @@ async function runTests() {
       sidebar.closeEvidencePopover();
     }
   });
+
+  // 47. renderRichContent: underscores inside \text{} render as math, not KaTeX error styling
+  test("renderRichContent: renders underscores inside \\text{} math without KaTeX error styling", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // '_' is invalid in KaTeX text mode, so this exact inspected claim previously rendered
+      // as <span class="katex-error" title="ParseError: ..."> instead of real math.
+      const html = claims.renderRichContent("$$\\text{(:Chunk)} \\longleftrightarrow \\text{[:HAS_ENTITY]} \\longleftrightarrow \\text{(:Entity)}$$");
+
+      assert.ok(!html.includes("katex-error"), "\\text{} with '_' must not render as KaTeX error styling");
+      assert.ok(html.includes("katex-display"), "Block math must render through KaTeX");
+      assert.ok(html.includes("HAS_ENTITY"), "Text-mode content must be preserved");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 48. renderRichContent: pre-escaped underscores inside \text{} are not escaped twice
+  test("renderRichContent: does not double-escape already escaped underscores inside \\text{}", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const inline = claims.renderRichContent("$\\text{HAS\\_ENTITY}$");
+
+      assert.ok(!inline.includes("katex-error"), "Pre-escaped text-mode math must render without error styling");
+      assert.ok(inline.includes("HAS_ENTITY"), "Escaped underscore in \\text{} must render as a literal underscore");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
 }
 
 if (require.main === module) {

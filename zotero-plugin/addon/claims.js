@@ -414,7 +414,12 @@
       let renderedMath = "";
       if (katexLib && typeof katexLib.renderToString === "function") {
         try {
-          renderedMath = katexLib.renderToString(math, {
+          // KaTeX rejects '_' inside \text{...} (subscript is invalid in text mode; real LaTeX
+          // errors too). Escape unescaped underscores so content like \text{[:HAS_ENTITY]}
+          // renders instead of showing KaTeX error styling. [^{}]* intentionally skips nested
+          // braces; those still show error styling as before (no regression).
+          const safeMath = math.replace(/\\text\s*\{([^{}]*)\}/g, (m) => m.replace(/(?<!\\)_/g, "\\_"));
+          renderedMath = katexLib.renderToString(safeMath, {
             displayMode: type === 'block',
             throwOnError: false
           });
