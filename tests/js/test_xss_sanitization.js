@@ -297,18 +297,18 @@ async function runTests() {
     }
   });
 
-  // 4f. Nested-brace groups are intentionally out of scope: the existing fallback applies
-  test("formatMarkdown: nested-brace groups still fall back to raw text", () => {
+  // 4f. Nested-brace groups now escape underscores and render through KaTeX
+  test("formatMarkdown: nested-brace groups escape underscores and render", () => {
     const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
     const origKatex = window.katex;
     window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
     try {
-      // [^{}]* cannot match groups with nested braces, so the underscore still makes KaTeX
-      // throw (throwOnError: true) and formatMarkdown keeps its raw-text fallback.
+      // The balanced-brace scan now matches groups with nested braces, so the unescaped
+      // '_' inside them is escaped and KaTeX renders instead of the raw-text fallback.
       const rendered = sidebar.formatMarkdown("$$\\text{a_b{c}}$$");
 
-      assert.ok(rendered.includes("$$"), "Nested-brace group must fall back to raw delimited math text");
-      assert.ok(rendered.includes("\\text{a_b{c}}"), "Nested-brace group must keep the raw math source in the fallback output");
+      assert.ok(!rendered.includes("$$"), "Nested-brace group must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Nested-brace group must produce KaTeX display output");
     } finally {
       if (hadKatex) window.katex = origKatex;
       else delete window.katex;
@@ -327,6 +327,110 @@ async function runTests() {
       assert.ok(/<msub|msupsub/.test(rendered), "Math-mode subscripts must keep their subscript markup (underscores must not be escaped)");
       assert.ok(rendered.includes("\\mathrm{a_b}"), "KaTeX TeX annotation must contain the unescaped math-mode source");
       assert.ok(!rendered.includes("$$"), "Rendered math-mode output must not contain raw block-math delimiters");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4h. Nested styling commands must escape underscores and render through KaTeX
+  test("formatMarkdown: nested styling commands escape underscores and render", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const rendered = sidebar.formatMarkdown("$$\\textbf{\\textcolor{red}{HAS_ENTITY}}$$");
+
+      assert.ok(!rendered.includes("$$"), "Nested styling command must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Nested styling command must produce KaTeX display output");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4i. Grouping braces inside \text{} must escape underscores and render
+  test("formatMarkdown: grouping braces inside \\text{} escape underscores", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const rendered = sidebar.formatMarkdown("$$\\text{rate {per} second_x}$$");
+
+      assert.ok(!rendered.includes("$$"), "Grouping braces with unescaped '_' must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Grouping braces must produce KaTeX display output");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4j. Nested commands inside braces must escape underscores and render
+  test("formatMarkdown: nested command inside braces escapes underscores", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const rendered = sidebar.formatMarkdown("$$\\text{a_b {\\small c_d}}$$");
+
+      assert.ok(!rendered.includes("$$"), "Nested command inside braces must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Nested command inside braces must produce KaTeX display output");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4k. Nested \textit inside \text{} keeps rendering (regression guard)
+  test("formatMarkdown: nested \\textit inside \\text{} keeps rendering", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // The inner command's own group was already matched before the balanced-brace fix;
+      // the scan-based implementation must keep handling this previously-working case.
+      const rendered = sidebar.formatMarkdown("$$\\text{see \\textit{raw_data}}$$");
+
+      assert.ok(!rendered.includes("$$"), "Nested \\textit inside \\text{} must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Nested \\textit must produce KaTeX display output");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4l. Nested math with braces inside \text{} must keep its real subscript
+  test("formatMarkdown: nested math with braces keeps its subscript", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // '_x' sits inside a $...$ segment with braces: it is a real subscript and must not
+      // be escaped, while the balanced-brace scan still matches the outer \text group.
+      const rendered = sidebar.formatMarkdown("$$\\text{a $\\frac{1}{2}_x$}$$");
+
+      assert.ok(!rendered.includes("$$"), "Nested math with braces must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Nested math with braces must produce KaTeX display output");
+      assert.ok(rendered.includes("<msub") || rendered.includes("msupsub"), "_x inside $...$ must keep its subscript markup (underscore must not be escaped)");
+    } finally {
+      if (hadKatex) window.katex = origKatex;
+      else delete window.katex;
+    }
+  });
+
+  // 4m. Multiple \text commands in one math string must pair with their own braces
+  test("formatMarkdown: multiple \\text commands in one math string render", () => {
+    const hadKatex = Object.prototype.hasOwnProperty.call(window, "katex");
+    const origKatex = window.katex;
+    window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // Each command must pair with its own closing brace (not a naive lastIndexOf), and
+      // math-mode subscripts between commands must keep their markup.
+      const rendered = sidebar.formatMarkdown("$$\\text{a_b} + x_y \\text{c_d}$$");
+
+      assert.ok(!rendered.includes("$$"), "Multiple \\text commands must render through KaTeX instead of falling back to raw math text");
+      assert.ok(rendered.includes("katex-display"), "Multiple \\text commands must produce KaTeX display output");
+      assert.ok(rendered.includes("<msub") || rendered.includes("msupsub"), "x_y between \\text commands must keep its subscript markup (underscore must not be escaped)");
     } finally {
       if (hadKatex) window.katex = origKatex;
       else delete window.katex;

@@ -5932,21 +5932,55 @@ document.addEventListener("click", (e) => {
 // KaTeX rejects '_' inside text-mode commands (\text, \textbf, \textit, \texttt,
 // \textrm, \textsf, \textmd, \textup, \textnormal): subscripts are invalid in text
 // mode, and real LaTeX errors there too. Escape unescaped underscores so content like
-// \text{[:HAS_ENTITY]} renders instead of failing. Nested inline math ($...$) inside the
-// group is left untouched, because KaTeX supports it there and '_' is a real subscript.
-// Groups containing nested braces are deliberately not matched, so an unescaped '_'
-// inside them still fails exactly as before. Keep byte-identical with the sibling copy.
+// \text{[:HAS_ENTITY]} renders instead of failing. Text-command groups are matched by a
+// one-pass balanced-brace scan, so groups with nested braces (\textbf{\textcolor{red}{X_Y}},
+// \text{rate {per} second_x}) are handled too. Nested inline math ($...$) inside the group
+// is left untouched, because KaTeX supports it there and '_' is a real subscript. Keep
+// byte-identical with the sibling copy.
 function escapeTextModeUnderscores(math) {
-  return String(math == null ? "" : math).replace(
-    /\\text(?:bf|it|tt|rm|sf|md|up|normal)?\s*\{([^{}]*)\}/g,
-    (match, group) => {
-      const fixed = group
-        .split(/((?<!\\)\$[^$]*\$)/)
-        .map((part, index) => (index % 2 === 1 ? part : part.replace(/(?<!\\)_/g, "\\_")))
-        .join("");
-      return match.slice(0, match.lastIndexOf("{") + 1) + fixed + "}";
-    }
-  );
+  const source = String(math == null ? "" : math);
+  const bracePairs = buildBracePairs(source);
+  if (bracePairs.size === 0) return source;
+  const commandRe = /\\text(?:bf|it|tt|rm|sf|md|up|normal)?\s*\{/g;
+  let result = "";
+  let copiedUpTo = 0;
+  let match;
+  while ((match = commandRe.exec(source)) !== null) {
+    const openBrace = match.index + match[0].length - 1;
+    const closeBrace = bracePairs.get(openBrace);
+    if (closeBrace === undefined) continue; // unbalanced: leave this group untouched
+    const content = source.slice(openBrace + 1, closeBrace);
+    result += source.slice(copiedUpTo, openBrace + 1) + escapeUnderscoresInText(content);
+    copiedUpTo = closeBrace;
+    commandRe.lastIndex = closeBrace + 1; // group content already handled
+  }
+  return result + source.slice(copiedUpTo);
+}
+
+// One-pass balanced-brace index map; escaped characters (\\, \{, \}) are skipped.
+function buildBracePairs(text) {
+  const pairs = new Map();
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") { i++; continue; }
+    if (ch === "{") stack.push(i);
+    else if (ch === "}") { const open = stack.pop(); if (open !== undefined) pairs.set(open, i); }
+  }
+  return pairs;
+}
+
+// Escape unescaped underscores outside nested $...$ segments only.
+function escapeUnderscoresInText(content) {
+  let out = "";
+  let inMath = false;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i];
+    if (ch === "\\") { out += ch; if (i + 1 < content.length) { out += content[i + 1]; i++; } continue; }
+    if (ch === "$") { inMath = !inMath; out += ch; continue; }
+    out += ch === "_" && !inMath ? "\\_" : ch;
+  }
+  return out;
 }
 
 function formatMarkdown(text, citationPlaceholders = []) {
@@ -16050,6 +16084,8 @@ if (typeof module !== "undefined" && module.exports) {
     formatCostUsd,
     extractMessageTitle,
     escapeTextModeUnderscores,
+    buildBracePairs,
+    escapeUnderscoresInText,
     formatMarkdown,
     appendMessageDOM,
     formatMarkdownForNote,

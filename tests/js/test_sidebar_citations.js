@@ -2820,18 +2820,19 @@ async function runTests() {
     }
   });
 
-  // 51. renderRichContent: nested-brace groups are intentionally out of scope
-  test("renderRichContent: nested-brace groups keep the previous failing behaviour", () => {
+  // 51. renderRichContent: nested-brace groups now escape underscores and render
+  test("renderRichContent: nested-brace groups escape underscores and render", () => {
     const claims = require("../../zotero-plugin/addon/claims.js");
     const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
     const origKatex = env.window.katex;
     env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
     try {
-      // [^{}]* cannot match groups with nested braces, so the unescaped '_' still fails
-      // there exactly as before (documented boundary, not a new regression).
+      // The balanced-brace scan now matches groups with nested braces, so the unescaped
+      // '_' inside them is escaped and KaTeX renders instead of erroring.
       const html = claims.renderRichContent("$$\\text{a_b{c}}$$");
 
-      assert.ok(html.includes("katex-error"), "Nested-brace groups with unescaped '_' must keep the existing KaTeX error styling");
+      assert.ok(!html.includes("katex-error"), "Nested-brace groups with unescaped '_' must render without KaTeX error styling");
+      assert.ok(html.includes("katex-display"), "Nested-brace group must render through KaTeX display output");
     } finally {
       if (hadKatex) env.window.katex = origKatex;
       else delete env.window.katex;
@@ -2867,13 +2868,43 @@ async function runTests() {
     assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate $x_i$}"), "\\text{rate $x_i$}", "Nested inline math must be left untouched");
     assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a $x_i$ b_y $z_1$}"), "\\text{a $x_i$ b\\_y $z_1$}", "Split parity must handle multiple math segments in one group");
     assert.strictEqual(claims.escapeTextModeUnderscores("\\text{cost \\$a_b\\$}"), "\\text{cost \\$a\\_b\\$}", "Escaped dollars (\\$) must not be misread as a nested-math segment");
+    // A lone unescaped $ toggles math mode for the rest of the group (paired-
+    // $-segment protection would need a lookahead scan that buys nothing). Verified that
+    // KaTeX fails on "\\text{a $ b_c}" either way (Expected '$', got 'EOF'), so this pin
+    // documents an error-text-only choice, not a render regression vs the previous
+    // paired-split implementation.
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a $ b_c}"), "\\text{a $ b_c}", "A lone unescaped $ toggles math mode: KaTeX fails on it either way (Expected '$', got 'EOF'), so the group is left unescaped");
     assert.strictEqual(claims.escapeTextModeUnderscores("\\mathrm{a_b}"), "\\mathrm{a_b}", "Math-mode commands must be left untouched");
     assert.strictEqual(claims.escapeTextModeUnderscores("\\textstyle{x_1}"), "\\textstyle{x_1}", "Non-text-mode commands must be left untouched");
     assert.strictEqual(claims.escapeTextModeUnderscores("\\text {a_b}"), "\\text {a\\_b}", "Space before the brace must still match");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a_b{c}}"), "\\text{a\\_b{c}}", "Grouping braces must be handled by the balanced-brace scan");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a_b} \\text{c_d}"), "\\text{a\\_b} \\text{c\\_d}", "Multiple text commands must each be paired with their own closing brace");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a} x_y \\text{b_c}"), "\\text{a} x_y \\text{b\\_c}", "Underscores outside text commands must stay untouched even when a later text command follows");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a_b"), "\\text{a_b", "Unbalanced input without a closing brace must be returned unchanged");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{a_b{"), "\\text{a_b{", "Unbalanced input with an unclosed inner brace must be returned unchanged");
+    assert.doesNotThrow(() => claims.escapeTextModeUnderscores("\\text{a_b"), "Unbalanced input must not throw");
+    assert.doesNotThrow(() => claims.escapeTextModeUnderscores("\\text{a_b{"), "Unbalanced input must not throw");
     assert.doesNotThrow(() => claims.escapeTextModeUnderscores(null), "null input must not throw");
     assert.doesNotThrow(() => claims.escapeTextModeUnderscores(undefined), "undefined input must not throw");
     assert.strictEqual(claims.escapeTextModeUnderscores(null), "");
     assert.strictEqual(claims.escapeTextModeUnderscores(undefined), "");
+
+    // Performance/safety: the one-pass brace map must stay O(n) on pathological input.
+    // All inputs are BALANCED so they hit the real hot path (brace map, command loop, and
+    // escapeUnderscoresInText) instead of the bracePairs.size === 0 early return.
+    const perfInputs = [
+      "\\text{".repeat(5000) + "}".repeat(5000),
+      "\\text{" + "_".repeat(20000) + "}",
+      "\\text{_} \\text{_}".repeat(5000),
+    ];
+    for (const input of perfInputs) {
+      const start = process.hrtime.bigint();
+      let perfResult;
+      assert.doesNotThrow(() => { perfResult = claims.escapeTextModeUnderscores(input); }, "Large input must be handled without throwing");
+      const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+      assert.ok(elapsedMs < 500, `Large input must complete quickly (took ${elapsedMs.toFixed(1)}ms)`);
+      assert.strictEqual(typeof perfResult, "string");
+    }
 
     const sidebar = require("../../zotero-plugin/addon/sidebar.js");
     // The two helper copies live at different indent depths (top-level vs IIFE), so compare
@@ -2886,6 +2917,145 @@ async function runTests() {
       normalizeSource(sidebar.escapeTextModeUnderscores),
       "Duplicated helper copies must stay identical (modulo indentation)"
     );
+    assert.strictEqual(
+      normalizeSource(claims.buildBracePairs),
+      normalizeSource(sidebar.buildBracePairs),
+      "Duplicated buildBracePairs copies must stay identical (modulo indentation)"
+    );
+    assert.strictEqual(
+      normalizeSource(claims.escapeUnderscoresInText),
+      normalizeSource(sidebar.escapeUnderscoresInText),
+      "Duplicated escapeUnderscoresInText copies must stay identical (modulo indentation)"
+    );
+  });
+
+  // 54. renderRichContent: nested styling commands escape underscores and render
+  test("renderRichContent: nested styling commands escape underscores and render", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const html = claims.renderRichContent("$$\\textbf{\\textcolor{red}{HAS_ENTITY}}$$");
+
+      assert.ok(!html.includes("katex-error"), "Nested styling command with unescaped '_' must render without KaTeX error styling");
+      assert.ok(html.includes("katex-display") || html.includes("katex"), "Nested styling command must render through KaTeX");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 55. renderRichContent: grouping braces inside \text{} still escape underscores
+  test("renderRichContent: grouping braces inside \\text{} escape underscores", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const html = claims.renderRichContent("$$\\text{rate {per} second_x}$$");
+
+      assert.ok(!html.includes("katex-error"), "Grouping braces with unescaped '_' must render without KaTeX error styling");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 56. renderRichContent: nested command inside braces escapes underscores
+  test("renderRichContent: nested command inside braces escapes underscores", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      const html = claims.renderRichContent("$$\\text{a_b {\\small c_d}}$$");
+
+      assert.ok(!html.includes("katex-error"), "Nested command inside braces with unescaped '_' must render without KaTeX error styling");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 57. renderRichContent: nested \textit inside \text{} keeps rendering (regression guard)
+  test("renderRichContent: nested \\textit inside \\text{} keeps rendering", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // The inner command's own group was already matched before the balanced-brace fix;
+      // the scan-based implementation must keep handling this previously-working case.
+      const html = claims.renderRichContent("$$\\text{see \\textit{raw_data}}$$");
+
+      assert.ok(!html.includes("katex-error"), "Nested \\textit inside \\text{} must render without KaTeX error styling");
+      assert.ok(html.includes("katex-display") || html.includes("katex"), "Nested \\textit must render through KaTeX");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 58. renderRichContent: nested math with braces inside \text{} keeps its subscript
+  test("renderRichContent: nested math with braces keeps its subscript", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // '_x' sits inside a $...$ segment with braces: it is a real subscript and must not
+      // be escaped, while the balanced-brace scan still matches the outer \text group.
+      const html = claims.renderRichContent("$$\\text{a $\\frac{1}{2}_x$}$$");
+
+      assert.ok(!html.includes("katex-error"), "Nested math with braces inside \\text{} must render without KaTeX error styling");
+      assert.ok(html.includes("<msub") || html.includes("msupsub"), "_x inside $...$ must keep its subscript markup (underscore must not be escaped)");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 59. renderRichContent: escaped braces inside \text{} escape underscores and render
+  test("renderRichContent: escaped braces inside \\text{} escape underscores", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // \{ must not participate in brace pairing and must not confuse the scan.
+      assert.strictEqual(
+        claims.escapeTextModeUnderscores("\\text{a_b \\{ c_d}"),
+        "\\text{a\\_b \\{ c\\_d}",
+        "Escaped braces (\\{) must not break the balanced-brace pairing"
+      );
+      const html = claims.renderRichContent("$$\\text{a_b \\{ c_d}$$");
+
+      assert.ok(!html.includes("katex-error"), "Escaped braces with unescaped '_' must render without KaTeX error styling");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
+  });
+
+  // 60. renderRichContent: multiple text commands in one math string pair independently
+  test("renderRichContent: multiple \\text commands in one math string render", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+    const hadKatex = Object.prototype.hasOwnProperty.call(env.window, "katex");
+    const origKatex = env.window.katex;
+    env.window.katex = require("../../zotero-plugin/addon/lib/katex.min.js");
+    try {
+      // Each command must pair with its own closing brace (not a naive lastIndexOf), and
+      // math-mode subscripts between commands must keep their markup.
+      const html = claims.renderRichContent("$$\\text{a_b} + x_y \\text{c_d}$$");
+
+      assert.ok(!html.includes("katex-error"), "Multiple \\text commands with unescaped '_' must render without KaTeX error styling");
+      assert.ok(html.includes("katex-display"), "Multiple \\text commands must render through KaTeX display output");
+      assert.ok(html.includes("<msub") || html.includes("msupsub"), "x_y between \\text commands must keep its subscript markup (underscore must not be escaped)");
+    } finally {
+      if (hadKatex) env.window.katex = origKatex;
+      else delete env.window.katex;
+    }
   });
 }
 
