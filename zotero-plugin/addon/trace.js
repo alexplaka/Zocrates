@@ -114,14 +114,12 @@
       return k.endsWith("_node") || k.endsWith("_router") || k.endsWith("_checkpoint") || k.startsWith("checkpoint_") || k.includes("checkpoint") || k === "system" || k === "user";
     };
     const turnAgentModels = meta.agent_models || meta.usage?.agent_models || null;
-    let modelTooltip = "";
+    let modelTooltipRows = [];
     let distinctModelCount = 0;
     if (turnAgentModels && typeof turnAgentModels === "object") {
       const entries = Object.entries(turnAgentModels).filter(([key, value]) => value && !isInternalNode(key));
       distinctModelCount = new Set(entries.map(([, value]) => value)).size;
-      if (entries.length > 0) {
-        modelTooltip = `Models used this turn:\n${entries.map(([key, value]) => `${roleLabels[key] || key}: ${value}`).join("\n")}`;
-      }
+      modelTooltipRows = entries.map(([key, value]) => ({ role: roleLabels[key] || key, model: value }));
     }
 
     // A single model id cannot name a multi-model turn, so replace it with a count instead of
@@ -284,7 +282,7 @@
             <span>⚡</span> Zocrates — Execution Trace
           </h2>
           <div class="header-stats">
-            <span class="stat-badge"${modelTooltip ? ` title="${esc(modelTooltip)}"` : ""}>${esc(modelBadgeText)}</span>
+            <span class="stat-badge"${modelTooltipRows.length ? ` id="model-badge" tabindex="0" role="note" aria-describedby="model-tooltip"` : ""}>${esc(modelBadgeText)}</span>
             ${durationStr ? `<span class="stat-badge">⏱️ ${esc(durationStr)}</span>` : ""}
             ${totalTokens ? `<span class="stat-badge tokens">🔤 ${esc(totalTokens)} tokens</span>` : ""}
             <span class="stat-badge cost" title="Turn Cost (Exact: ${esc(exactCostStr)})">💵 ${esc(costStr)}</span>
@@ -296,6 +294,12 @@
         </div>
       </header>
 
+      ${modelTooltipRows.length ? `
+      <div id="model-tooltip" role="tooltip" hidden="hidden">
+        <div class="tt-header">Models used this turn:</div>
+        ${modelTooltipRows.map((row) => `<div class="tt-row"><span class="tt-role">${esc(row.role)}</span><span class="tt-model">${esc(row.model)}</span></div>`).join("\n        ")}
+      </div>` : ""}
+
       <div id="steps-container">
         ${stepsHtml}
       </div>
@@ -305,6 +309,38 @@
     document.getElementById("btn-close-win")?.addEventListener("click", () => {
       window.close();
     });
+
+    // In-window model tooltip: native `title` tooltips collapse newlines in Gecko
+    // (Firefox/Zotero), so the per-agent model list must be real block elements.
+    // Listeners attach to freshly rendered elements on every re-render, so the
+    // wiring is idempotent and never leaks across innerHTML replacements.
+    if (modelTooltipRows.length) {
+      const badgeEl = document.getElementById("model-badge");
+      const tooltipEl = document.getElementById("model-tooltip");
+      if (badgeEl && tooltipEl) {
+        const showModelTooltip = () => {
+          tooltipEl.removeAttribute("hidden");
+          try {
+            const rect = badgeEl.getBoundingClientRect();
+            const tw = tooltipEl.offsetWidth || 0;
+            const th = tooltipEl.offsetHeight || 0;
+            let left = rect.left;
+            if (window.innerWidth && left + tw > window.innerWidth - 8) left = Math.max(8, window.innerWidth - tw - 8);
+            let top = rect.bottom + 6;
+            if (window.innerHeight && top + th > window.innerHeight - 8) top = Math.max(8, rect.top - th - 6);
+            tooltipEl.style.left = `${Math.round(left)}px`;
+            tooltipEl.style.top = `${Math.round(top)}px`;
+          } catch (e) {}
+        };
+        const hideModelTooltip = () => tooltipEl.setAttribute("hidden", "hidden");
+        badgeEl.addEventListener("mouseenter", showModelTooltip);
+        badgeEl.addEventListener("focus", showModelTooltip);
+        badgeEl.addEventListener("mouseleave", hideModelTooltip);
+        badgeEl.addEventListener("blur", hideModelTooltip);
+        // No local Escape handler: the window-level Escape already closes the
+        // whole trace window, which takes the tooltip with it.
+      }
+    }
 
     // Per-card collapsible header click
     document.querySelectorAll(".trace-card-header").forEach(headerEl => {

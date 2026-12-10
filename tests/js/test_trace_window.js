@@ -13,9 +13,10 @@
  * single-model fallback to the model id, metadata.agent_models vs
  * metadata.usage.agent_models sources, internal workflow node / user / checkpoint /
  * system / empty-value exclusion, absent agent_models fallback to meta.model and to
- * "Dialogue Agent", tooltip presence gating, unknown-key label fallback, attribute
- * escaping of hostile model ids, and a source-level key-set drift guard keeping the
- * trace window's role labels in sync with the sidebar's.
+ * "Dialogue Agent", in-window tooltip presence gating (one block row per surviving
+ * entry, no native title attribute), unknown-key label fallback, escaping of hostile
+ * model ids inside tooltip rows, re-render idempotence, and a source-level key-set
+ * drift guard keeping the trace window's role labels in sync with the sidebar's.
  */
 
 const assert = require("assert");
@@ -52,10 +53,22 @@ async function runTests() {
   require("../../zotero-plugin/addon/trace.js");
 
   /**
-   * Extracts the model badge (the FIRST stat-badge inside header-stats) and decodes
-   * its text and title attribute, so assertions target the badge element itself and
-   * can never be satisfied by step content elsewhere in the document.
+   * Extracts the in-window model tooltip (#model-tooltip) and reconstructs the
+   * legacy title string from its markup: the tt-header row text, then each
+   * tt-row as "<role>: <model>", joined with "\n". The row regex pins the exact
+   * block/span structure, so a single continuous text blob cannot satisfy it.
    */
+  function readModelTooltip() {
+    const html = root.innerHTML;
+    if (!html.includes('id="model-tooltip"')) return null;
+    const headerMatch = html.match(/<div class="tt-header">([\s\S]*?)<\/div>/);
+    assert.ok(headerMatch, "tooltip header row must be rendered");
+    const rows = [...html.matchAll(/<div class="tt-row"><span class="tt-role">([\s\S]*?)<\/span><span class="tt-model">([\s\S]*?)<\/span><\/div>/g)]
+      .map((m) => `${decodeHTMLEntities(m[1])}: ${decodeHTMLEntities(m[2])}`);
+    const header = decodeHTMLEntities(headerMatch[1]);
+    return { header, rows, title: [header, ...rows].join("\n") };
+  }
+
   function readModelBadge() {
     const html = root.innerHTML;
     const statsMatch = html.match(/<div class="header-stats">([\s\S]*?)<\/div>/);
@@ -63,11 +76,13 @@ async function runTests() {
     const badgeMatch = statsMatch[1].match(/<span class="stat-badge"([^>]*)>([\s\S]*?)<\/span>/);
     assert.ok(badgeMatch, "model stat badge (first stat-badge) must be rendered");
     const attrs = badgeMatch[1];
-    const titleMatch = attrs.match(/title="([^"]*)"/);
+    // `title` is now reconstructed from the in-window tooltip markup (the badge
+    // itself carries no title attribute); null when no tooltip is rendered.
+    const tooltip = readModelTooltip();
     return {
       attrs,
       text: decodeHTMLEntities(badgeMatch[2].trim()),
-      title: titleMatch ? decodeHTMLEntities(titleMatch[1]) : null,
+      title: tooltip ? tooltip.title : null,
     };
   }
 
@@ -188,6 +203,7 @@ async function runTests() {
     assert.strictEqual(badge.text, "openrouter/anthropic/claude");
     assert.strictEqual(badge.title, null, "model badge must have no title attribute without agent_models");
     assert.ok(!badge.attrs.includes("title="), "no raw title attribute may leak onto the model badge");
+    assert.ok(!root.innerHTML.includes('id="model-tooltip"'), "no tooltip element may be rendered without agent_models");
   });
 
   // --- 8. Neither meta.model nor agent_models → default label ---------------
@@ -196,10 +212,11 @@ async function runTests() {
     const badge = readModelBadge();
     assert.strictEqual(badge.text, "Dialogue Agent");
     assert.strictEqual(badge.title, null);
+    assert.ok(!root.innerHTML.includes('id="model-tooltip"'), "empty metadata must render no tooltip element");
   });
 
-  // --- 9. Hostile model id is escaped inside the title attribute ------------
-  test("a model id with quotes and angle brackets is escaped and cannot break out of the title attribute", () => {
+  // --- 9. Hostile model id is escaped inside its tooltip row ------------
+  test("a model id with quotes and angle brackets is escaped and cannot break out of its tooltip row", () => {
     const hostile = 'bad"<script>';
     render({
       model: "model-safe",
@@ -210,12 +227,17 @@ async function runTests() {
     const badge = readModelBadge();
     assert.strictEqual(badge.text, "model-safe");
 
-    // The captured title value runs to the real closing quote: no raw '"' can
-    // terminate the attribute early, and no executable markup survives decoding.
-    assert.ok(badge.attrs.includes('title="'), "tooltip must be attached for a surviving entry");
-    assert.ok(!/<script>/i.test(badge.attrs), "no raw <script> may appear inside the attribute");
-    assert.ok(!badge.attrs.includes('bad"'), "raw double quote must be escaped, not embedded");
-    assert.ok(badge.attrs.includes("&lt;script&gt;"), "angle brackets must be entity-encoded");
+    // The tooltip is real markup, not a title attribute on the badge.
+    assert.ok(!badge.attrs.includes("title="), "badge must carry no native title attribute");
+    assert.ok(!/<script>/i.test(html), "no raw <script> may appear in the rendered markup");
+    assert.ok(html.includes("&lt;script&gt;"), "angle brackets must be entity-encoded");
+    assert.ok(!html.includes('bad"'), "raw double quote must be escaped, not embedded");
+
+    // The hostile id is contained inside exactly one well-formed row whose
+    // span structure survives decoding.
+    const tooltip = readModelTooltip();
+    assert.ok(tooltip, "tooltip must be rendered for a surviving entry");
+    assert.deepStrictEqual(tooltip.rows, [`custom_role: ${hostile}`]);
     assert.strictEqual(badge.title, `Models used this turn:\ncustom_role: ${hostile}`);
   });
 
@@ -224,7 +246,8 @@ async function runTests() {
     render({ model: "model-solo", agent_models: {} });
     const badge = readModelBadge();
     assert.strictEqual(badge.text, "model-solo");
-    assert.strictEqual(badge.title, null, "empty surviving-entry set must suppress the title attribute");
+    assert.strictEqual(badge.title, null, "empty surviving-entry set must suppress the tooltip");
+    assert.ok(!root.innerHTML.includes('id="model-tooltip"'), "empty agent_models must render no tooltip element");
   });
 
   // --- 11. Unlabeled key falls back to the raw key ---------------------------
@@ -263,6 +286,119 @@ async function runTests() {
     // "Dialogue Agent" (matching its own formatAuthorName); the sidebar says
     // "Zocrates". Key membership is what must match.
     assert.ok(traceKeys.includes("coordinator"), "coordinator key must be present");
+  });
+
+  // --- 13. One block row per surviving entry -------------------------------
+  test("the tooltip renders one block row per surviving entry, not one text blob", () => {
+    render({
+      model: "model-e",
+      agent_models: {
+        coordinator: "model-a",
+        library_search_agent: "model-b",
+        library_synthesizer_agent: "model-c",
+        online_search_agent: "model-d",
+        online_synthesizer_agent: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      },
+    });
+    const html = root.innerHTML;
+    const tooltip = readModelTooltip();
+    assert.ok(tooltip, "tooltip must be rendered");
+    assert.strictEqual(tooltip.header, "Models used this turn:");
+    assert.strictEqual(tooltip.rows.length, 5, "exactly one row per surviving entry");
+    assert.strictEqual(html.match(/<div class="tt-row">/g).length, 5, "rows must be distinct block elements");
+    assert.strictEqual(
+      tooltip.title,
+      "Models used this turn:\n" +
+        "Dialogue Agent: model-a\n" +
+        "Library Search: model-b\n" +
+        "Library Synthesis: model-c\n" +
+        "Online Discovery: model-d\n" +
+        "Discovery Synthesis: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+    );
+
+    // The badge is focusable, described by the tooltip, and carries no native title.
+    const badge = readModelBadge();
+    assert.ok(badge.attrs.includes('tabindex="0"'), "badge must be keyboard-focusable when the tooltip exists");
+    assert.ok(badge.attrs.includes('aria-describedby="model-tooltip"'), "badge must describe itself via the tooltip");
+    assert.ok(!badge.attrs.includes("title="), "no native title may coexist with the in-window tooltip");
+  });
+
+  // --- 14. Re-render does not duplicate the tooltip --------------------------
+  test("re-rendering via a second updateTraceData call does not duplicate tooltip markup", () => {
+    const metadata = {
+      model: "model-a",
+      agent_models: { coordinator: "model-a", library_search_agent: "model-b" },
+    };
+    render(metadata);
+    render(metadata);
+    const html = root.innerHTML;
+    assert.strictEqual(html.split('id="model-tooltip"').length - 1, 1, "exactly one tooltip element after re-render");
+    assert.strictEqual(html.match(/<div class="tt-row">/g).length, 2, "rows must not be duplicated on re-render");
+    assert.strictEqual(html.match(/<div class="tt-header">/g).length, 1, "header row must not be duplicated");
+  });
+
+  // --- 15. No tooltip or focusability without surviving entries ---------------
+  test("without surviving entries no tooltip element or tabindex is rendered", () => {
+    render({ model: "model-solo" });
+    const badge = readModelBadge();
+    assert.strictEqual(badge.title, null);
+    assert.ok(!root.innerHTML.includes('id="model-tooltip"'), "no tooltip element may be rendered");
+    assert.ok(!badge.attrs.includes("tabindex"), "badge must not be focusable without a tooltip");
+  });
+
+  // --- 13. Rendered markup must be XML-safe (trace.xhtml is XHTML) ---------
+  test("rendered markup is well-formed enough for the XHTML document's innerHTML", () => {
+    // trace.xhtml is served as application/xhtml+xml, so innerHTML parses the
+    // template as XML: a valueless attribute, an unbalanced tag or a raw "&"
+    // throws and blanks the whole window (this actually happened with a bare
+    // `hidden` attribute). The mock DOM is HTML-ish and silently accepts all
+    // three, so it must be checked explicitly.
+    render({
+      model: "m/a",
+      duration: 9.9,
+      turn_cost_usd: 0.0123,
+      usage: { total_tokens: 1234 },
+      agent_models: { coordinator_agent: "qwen/qwen3.7-max", library_synthesizer_agent: "inception/mercury-2" },
+    });
+    const html = root.innerHTML;
+
+    // 1. No valueless attributes (XML requires a value for every attribute).
+    const tags = html.match(/<[a-zA-Z][^>]*>/g) || [];
+    for (const tag of tags) {
+      const inner = tag.replace(/^<[a-zA-Z][\w:-]*/, "").replace(/\/?>$/, "");
+      // Drop every name="value" pair first, so words inside quoted values are
+      // not mistaken for attributes.
+      const withoutPairs = inner.replace(/[a-zA-Z_:][-\w:.]*\s*=\s*("[^"]*"|'[^']*')/g, "");
+      const bare = withoutPairs.match(/(?:^|\s)([a-zA-Z_:][-\w:.]*)(?=\s|$)/g) || [];
+      assert.deepStrictEqual(
+        bare.map((b) => b.trim()),
+        [],
+        `valueless attribute(s) break XML parsing in trace.xhtml: ${tag}`
+      );
+    }
+
+    // 2. Balanced tags.
+    const voids = new Set();
+    const stack = [];
+    for (const m of html.matchAll(/<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/g)) {
+      const [, closing, name, rest] = m;
+      if (rest.trimEnd().endsWith("/")) continue;   // self-closing
+      if (voids.has(name.toLowerCase())) continue;
+      if (closing) {
+        assert.strictEqual(stack.pop(), name, `unbalanced closing tag </${name}>`);
+      } else {
+        stack.push(name);
+      }
+    }
+    assert.deepStrictEqual(stack, [], "unclosed tags remain in the rendered markup");
+
+    // 3. No bare ampersands (esc() must have encoded them).
+    assert.ok(!/&(?!(amp|lt|gt|quot|#0?39|#\d+);)/.test(html), "raw & breaks XML parsing");
+
+    // 4. The boolean-attribute case specifically, as a readable regression pin.
+    if (html.includes("model-tooltip")) {
+      assert.ok(html.includes('hidden="hidden"'), 'hidden must be written as hidden="hidden" for XML');
+    }
   });
 
   root.innerHTML = "";
