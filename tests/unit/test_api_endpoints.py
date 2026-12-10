@@ -2906,6 +2906,154 @@ class TestStreamRunnerEvents:
         assert err_data["invocation_id"] == "inv-456"
 
     @pytest.mark.asyncio
+    async def test_stream_runner_events_agent_models_normalized_and_parity(self) -> None:
+        """Live-path writer stores normalized, dict-free agent_models (dict-coercion regression pin).
+
+        Mirrors the production bug shape: one event carries a bare model_version,
+        the other has none so a role-override DICT plus the provider-prefixed
+        config fallback are exercised. Also pins live/history parity for the
+        pathological doubled-prefix input (openrouter/openrouter/x).
+        """
+        from zocrates.fast_api_app import _stream_runner_events
+        from zocrates.utils.cost_calculator import aggregate_turn_cost
+
+        cfg = {
+            "llm_model": "openrouter/~z-ai/glm-flash-latest",
+            "override_agent_models": {
+                "library_search": {"model": "openrouter/openrouter/x", "thinking_level": "low"},
+            },
+        }
+
+        evt_coord = MagicMock()
+        evt_coord.id = "evt-1"
+        evt_coord.author = "coordinator_agent"
+        evt_coord.invocation_id = "inv-1"
+        evt_coord.is_final_response.return_value = False
+        evt_coord.partial = False
+        evt_coord.content = None
+        evt_coord.finish_reason = None
+        evt_coord.model_version = "~z-ai/glm-flash-latest"  # bare slug from LiteLLM
+        evt_coord.long_running_tool_ids = None
+        evt_coord.usage_metadata = {
+            "prompt_token_count": 1000,
+            "candidates_token_count": 100,
+            "total_token_count": 1100,
+        }
+
+        evt_search = MagicMock()
+        evt_search.id = "evt-2"
+        evt_search.author = "library_search_agent"
+        evt_search.invocation_id = "inv-1"
+        evt_search.is_final_response.return_value = False
+        evt_search.partial = False
+        evt_search.content = None
+        evt_search.finish_reason = None
+        evt_search.model_version = None  # tool-call event: override-dict + config-fallback path
+        evt_search.long_running_tool_ids = None
+        evt_search.usage_metadata = {
+            "prompt_token_count": 500,
+            "candidates_token_count": 50,
+            "total_token_count": 550,
+        }
+
+        async def fake_gen():
+            yield evt_coord
+            yield evt_search
+
+        mock_cost = MagicMock(return_value=0.0)
+        with patch("zocrates.config.load_zocrates_config", return_value=cfg), patch(
+            "zocrates.fast_api_app.calculate_event_cost", mock_cost
+        ):
+            items = [item async for item in _stream_runner_events(fake_gen())]
+
+        agent_models = None
+        for item in items:
+            data = json.loads(item["data"])
+            usage = data.get("usage_metadata") or {}
+            if "agent_models" in usage:
+                agent_models = usage["agent_models"]
+        assert agent_models is not None
+
+        # No dicts, no empty strings
+        assert all(isinstance(v, str) and v for v in agent_models.values())
+
+        # Distinct models: bare model_version (coordinator) vs. the doubled-prefix
+        # override (library_search); the override must strip exactly ONCE
+        assert agent_models == {
+            "coordinator": "~z-ai/glm-flash-latest",
+            "library_search": "openrouter/x",
+        }
+        assert len(set(agent_models.values())) == 2
+
+        # Raw-value pricing contract: calculate_event_cost must have received the
+        # UNSTRIPPED doubled-prefix override (pricing normalizes internally); a
+        # revert to the old `role_overrides.get(role)` dict assignment would pass
+        # str(dict) instead (cost 0.0) and fail this assertion
+        priced_models = [c.args[0] for c in mock_cost.call_args_list]
+        assert "openrouter/openrouter/x" in priced_models
+        assert "~z-ai/glm-flash-latest" in priced_models
+
+        # Live/history parity for the pathological doubled-prefix input: the value
+        # stored live must equal the history writer (aggregate_turn_cost) result
+        evt_hist = MagicMock()
+        evt_hist.author = "library_search_agent"
+        evt_hist.model_version = None
+        evt_hist.usage_metadata = None
+        with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+            _, history_models = aggregate_turn_cost([evt_hist])
+        assert history_models["library_search"] == "openrouter/x"
+        assert agent_models["library_search"] == history_models["library_search"]
+
+        # Collapse scenario: same model under two spellings (bare model_version vs
+        # single-prefixed override) must store exactly ONE distinct value live
+        cfg_collapse = {
+            "llm_model": "openrouter/~z-ai/glm-flash-latest",
+            "override_agent_models": {
+                "library_search": {"model": "openrouter/~z-ai/glm-flash-latest", "thinking_level": "low"},
+            },
+        }
+        evt_search2 = MagicMock()
+        evt_search2.id = "evt-3"
+        evt_search2.author = "library_search_agent"
+        evt_search2.invocation_id = "inv-2"
+        evt_search2.is_final_response.return_value = False
+        evt_search2.partial = False
+        evt_search2.content = None
+        evt_search2.finish_reason = None
+        evt_search2.model_version = None
+        evt_search2.long_running_tool_ids = None
+        evt_search2.usage_metadata = {
+            "prompt_token_count": 500,
+            "candidates_token_count": 50,
+            "total_token_count": 550,
+        }
+
+        async def fake_gen_collapse():
+            yield evt_coord
+            yield evt_search2
+
+        mock_cost_collapse = MagicMock(return_value=0.0)
+        with patch("zocrates.config.load_zocrates_config", return_value=cfg_collapse), patch(
+            "zocrates.fast_api_app.calculate_event_cost", mock_cost_collapse
+        ):
+            items2 = [item async for item in _stream_runner_events(fake_gen_collapse())]
+
+        collapse_models = None
+        for item in items2:
+            data = json.loads(item["data"])
+            usage = data.get("usage_metadata") or {}
+            if "agent_models" in usage:
+                collapse_models = usage["agent_models"]
+        assert collapse_models is not None
+        assert len(set(collapse_models.values())) == 1
+        assert collapse_models == {
+            "coordinator": "~z-ai/glm-flash-latest",
+            "library_search": "~z-ai/glm-flash-latest",
+        }
+        # Collapse scenario pricing also sees the RAW single-prefixed override
+        assert "openrouter/~z-ai/glm-flash-latest" in [c.args[0] for c in mock_cost_collapse.call_args_list]
+
+    @pytest.mark.asyncio
     async def test_stream_runner_events_error_fallback_invocation_id(self) -> None:
         from zocrates.fast_api_app import _stream_runner_events, app
 

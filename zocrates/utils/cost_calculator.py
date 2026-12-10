@@ -94,6 +94,66 @@ def _normalize_model_name(model_name: str | None) -> str:
     return norm
 
 
+# Provider routing prefixes that never form part of a model's identity. This is
+# exactly the union of the prefixes stripped by _normalize_model_name for pricing
+# lookups and by preferences.js::shortAgentModelName (front-end display
+# convention). "openai/" is deliberately NOT included: on the OpenRouter path it
+# is a vendor namespace, not a routing prefix (a model NAMED "openai/gpt-4o-mini"
+# is sent as "openrouter/openai/gpt-4o-mini" and its model_version arrives bare
+# WITH that prefix); as a routing prefix it is only inserted for local endpoints
+# (vllm / openai_compatible), which get_model_rates zero-rates anyway.
+_DISPLAY_MODEL_PREFIXES = (
+    "openrouter/",
+    "openrouter_llm/",
+    "litellm/",
+    "ollama_chat/",
+    "ollama/",
+)
+
+
+def strip_model_provider_prefix(model_name: str | None) -> str:
+    """Return the model identity without a leading provider routing prefix.
+
+    Strips at most ONE leading prefix from ``_DISPLAY_MODEL_PREFIXES`` so the
+    remaining slug is byte-identical to what LiteLLM reports in
+    ``event.model_version``. Returns "" for None/empty input. Never lowercases.
+    """
+    if not model_name:
+        return ""
+    s = str(model_name).strip()
+    if not s:
+        return ""
+    for prefix in _DISPLAY_MODEL_PREFIXES:
+        if s.startswith(prefix):
+            return s[len(prefix):]
+    return s
+
+
+def unwrap_override_model(raw: Any) -> str | None:
+    """Unwrap a role-override value to its RAW model id, without prefix stripping.
+
+    Dicts of the ``override_agent_models`` shape (``{"model": ...,
+    "thinking_level": ...}``) resolve to ``raw.get("model")``; any other value
+    passes through unchanged. An override without a model resolves to None so
+    callers can fall through to their config fallback. Pricing call sites use
+    this (raw value); display-storage call sites wrap it in
+    :func:`resolve_agent_model_value`.
+    """
+    if isinstance(raw, dict):
+        return raw.get("model")
+    return raw
+
+
+def resolve_agent_model_value(raw: Any) -> str:
+    """Resolve a stored agent-model value to a display-normalized model slug.
+
+    Accepts either a raw model id string or a role-override dict of the shape
+    stored under ``override_agent_models`` (``{"model": ..., "thinking_level": ...}``).
+    Returns "" for None/empty input or overrides without a model.
+    """
+    return strip_model_provider_prefix(unwrap_override_model(raw))
+
+
 def _get_or_build_catalog_index(zotero_data_dir: Path | str | None = None) -> dict[str, tuple[float, float, float]]:
     """Build and return an O(1) rate lookup dictionary from the OpenRouter models catalog."""
     global _CATALOG_INDEX
@@ -340,21 +400,11 @@ def aggregate_turn_cost(
 
         evt_model = getattr(evt, "model_version", None)
         if not evt_model:
-            # Check configured overrides by role
-            if role == "coordinator":
-                evt_model = role_overrides.get("coordinator", {}).get("model") or fallback_model
-            elif role == "library_search":
-                evt_model = role_overrides.get("library_search", {}).get("model") or fallback_model
-            elif role == "library_synthesizer":
-                evt_model = role_overrides.get("library_synthesizer", {}).get("model") or fallback_model
-            elif role == "online_search":
-                evt_model = role_overrides.get("online_search", {}).get("model") or fallback_model
-            elif role == "online_synthesizer":
-                evt_model = role_overrides.get("online_synthesizer", {}).get("model") or fallback_model
-            else:
-                evt_model = fallback_model
+            # Check configured overrides by role. Values may be dicts
+            # ({"model": ..., "thinking_level": ...}) or plain model-id strings.
+            evt_model = unwrap_override_model(role_overrides.get(role)) or fallback_model
 
-        agent_models[role] = evt_model
+        agent_models[role] = resolve_agent_model_value(evt_model)
 
         u = parse_usage_metadata(getattr(evt, "usage_metadata", None))
         if u:
@@ -371,6 +421,6 @@ def aggregate_turn_cost(
             total_turn_cost += evt_cost
 
     if not agent_models and fallback_model:
-        agent_models["coordinator"] = fallback_model
+        agent_models["coordinator"] = resolve_agent_model_value(fallback_model)
 
     return total_turn_cost, agent_models

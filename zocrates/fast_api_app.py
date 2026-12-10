@@ -72,7 +72,11 @@ from zocrates.utils.session_formatting import (
     parse_finish_reason as _parse_finish_reason,
     parse_usage_metadata as _parse_usage_metadata,
 )
-from zocrates.utils.cost_calculator import calculate_event_cost
+from zocrates.utils.cost_calculator import (
+    calculate_event_cost,
+    resolve_agent_model_value,
+    unwrap_override_model,
+)
 from zocrates.utils.telemetry import setup_file_logging, setup_telemetry
 from zocrates.config import (
     ALLOW_ORIGINS,
@@ -3472,15 +3476,15 @@ async def _stream_runner_events(
                             role_overrides = cfg.get("override_agent_models") or {}
                             auth_str = (getattr(event, "author", "") or "").lower()
                             if "online_search" in auth_str:
-                                evt_model = role_overrides.get("online_search")
+                                evt_model = unwrap_override_model(role_overrides.get("online_search"))
                             elif "online_synth" in auth_str:
-                                evt_model = role_overrides.get("online_synthesizer")
+                                evt_model = unwrap_override_model(role_overrides.get("online_synthesizer"))
                             elif "library_search" in auth_str or "search" in auth_str:
-                                evt_model = role_overrides.get("library_search")
+                                evt_model = unwrap_override_model(role_overrides.get("library_search"))
                             elif "library_synth" in auth_str or "synthes" in auth_str:
-                                evt_model = role_overrides.get("library_synthesizer")
+                                evt_model = unwrap_override_model(role_overrides.get("library_synthesizer"))
                             elif "coord" in auth_str:
-                                evt_model = role_overrides.get("coordinator")
+                                evt_model = unwrap_override_model(role_overrides.get("coordinator"))
                             if not evt_model:
                                 evt_model = cfg.get("llm_model") or DEFAULT_LLM_MODEL
                         except Exception:
@@ -3493,7 +3497,7 @@ async def _stream_runner_events(
 
                             norm_role = normalize_agent_role(evt_auth)
                             if norm_role:
-                                streamed_agent_models[norm_role] = evt_model
+                                streamed_agent_models[norm_role] = resolve_agent_model_value(evt_model)
                         except Exception:
                             pass
 
