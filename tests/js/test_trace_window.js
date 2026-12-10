@@ -13,12 +13,16 @@
  * single-model fallback to the model id, metadata.agent_models vs
  * metadata.usage.agent_models sources, internal workflow node / user / checkpoint /
  * system / empty-value exclusion, absent agent_models fallback to meta.model and to
- * "Dialogue Agent", tooltip presence gating, unknown-key label fallback, and
- * attribute escaping of hostile model ids.
+ * "Dialogue Agent", tooltip presence gating, unknown-key label fallback, attribute
+ * escaping of hostile model ids, and a source-level key-set drift guard keeping the
+ * trace window's role labels in sync with the sidebar's.
  */
 
 const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
 const { test, getTestStats, printTestSummary, setupMockEnvironment } = require("./test_helpers.js");
+const ADDON_DIR = path.join(__dirname, "../../zotero-plugin/addon");
 
 // Local entity decoder (test_helpers.js does not export decodeHTMLEntities).
 // `&amp;` is decoded last so encoded ampersands are never double-decoded; trace.js
@@ -232,6 +236,33 @@ async function runTests() {
     const badge = readModelBadge();
     assert.strictEqual(badge.text, "model-custom");
     assert.strictEqual(badge.title, "Models used this turn:\ncustom_role: model-custom");
+  });
+
+  // --- 12. Role-label maps must not drift --------------------------------
+  test("roleLabels keys stay in sync with the sidebar's AGENT_DISPLAY_NAMES", () => {
+    // Both maps are hand-duplicated (trace.js and sidebar.js cannot load each
+    // other), so a role added to one must not silently render as a raw slug in
+    // the other. Parsed from source, like tests/unit/test_config_drift_guard.py
+    // does for preferences.js::ROLE_DEFAULT_THINKING.
+    const readObjectKeys = (file, name) => {
+      const src = fs.readFileSync(path.join(ADDON_DIR, file), "utf8");
+      const body = src.match(new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n\\s*\\};`));
+      assert.ok(body, `const ${name} = { ... }; not found in ${file}`);
+      return [...body[1].matchAll(/(?:^|[\s,{])"?([A-Za-z0-9_]+)"?\s*:/g)].map((m) => m[1]).sort();
+    };
+
+    const traceKeys = readObjectKeys("trace.js", "roleLabels");
+    const sidebarKeys = readObjectKeys("sidebar.js", "AGENT_DISPLAY_NAMES");
+    assert.deepStrictEqual(
+      traceKeys,
+      sidebarKeys,
+      "role label maps drifted: add the new role to both trace.js::roleLabels and sidebar.js::AGENT_DISPLAY_NAMES"
+    );
+
+    // Documented deviation, not drift: the trace window names the coordinator
+    // "Dialogue Agent" (matching its own formatAuthorName); the sidebar says
+    // "Zocrates". Key membership is what must match.
+    assert.ok(traceKeys.includes("coordinator"), "coordinator key must be present");
   });
 
   root.innerHTML = "";
