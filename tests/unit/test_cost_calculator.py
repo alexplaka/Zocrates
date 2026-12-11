@@ -474,6 +474,34 @@ def test_resolve_agent_model_value_role_override_dicts():
     assert resolve_agent_model_value(None) == ""
 
 
+def test_unwrap_override_model_whitespace_only_string_is_absent(mock_zotero_dir: Path):
+    """A whitespace-only override model must resolve to None, not a truthy "   ".
+
+    Regression: {"model": "   "} is truthy, so it bypassed callers' `or fallback`
+    / `if not evt_model` inheritance and stored "" in agent_models (and priced
+    an empty id). Non-empty values must keep unwrapping RAW, unstripped, and the
+    pricing call sites keep receiving raw values (frozen contract).
+    """
+    assert unwrap_override_model({"model": "   "}) is None
+    assert unwrap_override_model({"model": "\t\n "}) is None
+    assert unwrap_override_model({"model": ""}) is None
+    # Non-empty values keep unwrapping without stripping (frozen contract)
+    assert unwrap_override_model({"model": " openrouter/x "}) == " openrouter/x "
+    assert unwrap_override_model("   ") == "   "
+    assert resolve_agent_model_value({"model": "   "}) == ""
+
+    # The aggregate path falls through to the fallback instead of storing "":
+    cfg = {
+        "llm_model": "openrouter/google/gemini-2.5-flash",
+        "override_agent_models": {"library_search": {"model": "   ", "thinking_level": "low"}},
+    }
+    evt_search = _make_agent_event("library_search_agent", None)
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        _, agent_models = aggregate_turn_cost([evt_search], zotero_data_dir=mock_zotero_dir)
+    assert agent_models["library_search"] == "google/gemini-2.5-flash"
+    assert all(v for v in agent_models.values())
+
+
 def test_aggregate_turn_cost_collapses_mixed_spellings(mock_zotero_dir: Path):
     """Mixed prefixed/bare spellings of the SAME model must collapse to one distinct value.
 
@@ -529,10 +557,13 @@ def test_aggregate_turn_cost_collapses_mixed_spellings(mock_zotero_dir: Path):
 def test_aggregate_turn_cost_resolves_dict_overrides_without_empty_values(mock_zotero_dir: Path):
     """Role-override dicts yield their model id; overrides without a model fall through to the fallback.
 
-    The library_search event carries usage_metadata so the pricing branch runs:
-    the RAW (prefixed) override value must reach calculate_event_cost while only
-    the STORED map value is normalized — a revert to storing the dict (or
-    normalizing before pricing) makes the turn_cost assertion fail.
+    The library_search event carries usage_metadata so the pricing branch runs
+    end-to-end: a revert to storing the override dict (instead of unwrapping its
+    model id) yields 0.0 here and fails the turn_cost assertion, and the
+    agent_models assertions fail if the stored value is not normalized. Rate
+    lookup normalizes routing prefixes internally, so this comparison is not
+    prefix-sensitive — the raw-pricing contract is pinned file-wide by
+    test_aggregate_turn_cost_strips_only_one_doubled_prefix.
     """
     cfg = {
         "llm_model": "google/gemini-2.5-flash",
@@ -569,9 +600,10 @@ def test_aggregate_turn_cost_resolves_dict_overrides_without_empty_values(mock_z
     # Non-str model values out of hand-edited JSON must not crash and coerce via str()
     assert resolve_agent_model_value({"model": 123}) == "123"
 
-    # Pricing received the RAW prefixed override value, not the normalized slug
-    # (both resolve to the same catalog rates, but only the raw value proves the
-    # pricing contract; a stored-dict revert yields 0.0 here and fails)
+    # Pricing runs on the RAW prefixed override value (calculate_event_cost
+    # normalizes routing prefixes internally, so both spellings price the same;
+    # this comparison pins that pricing still happens at all — a stored-dict
+    # revert yields 0.0 here and fails)
     raw_expected = calculate_event_cost(
         "openrouter/google/gemini-2.5-flash", 3000, 400, cached_tokens=1000, zotero_data_dir=mock_zotero_dir
     )
@@ -707,7 +739,7 @@ def test_aggregate_turn_cost_strips_only_one_doubled_prefix(mock_zotero_dir: Pat
     """History-path parity pin: a doubled routing prefix collapses to exactly one strip.
 
     The live SSE writer (fast_api_app._stream_runner_events) is pinned to the
-    same result by test_stream_runner_events_agent_models_normalized_parity in
+    same result by test_stream_runner_events_agent_models_normalized_and_parity in
     tests/unit/test_api_endpoints.py.
     """
     cfg = {

@@ -134,13 +134,19 @@ def unwrap_override_model(raw: Any) -> str | None:
 
     Dicts of the ``override_agent_models`` shape (``{"model": ...,
     "thinking_level": ...}``) resolve to ``raw.get("model")``; any other value
-    passes through unchanged. An override without a model resolves to None so
-    callers can fall through to their config fallback. Pricing call sites use
-    this (raw value); display-storage call sites wrap it in
-    :func:`resolve_agent_model_value`.
+    passes through unchanged. An override without a model — or with a
+    whitespace-only model string, which is truthy and would otherwise bypass
+    the caller's ``or fallback`` inheritance and store/price an empty id —
+    resolves to None so callers can fall through to their config fallback.
+    Non-empty values (including whitespace-padded ones) still pass through
+    RAW, unstripped. Pricing call sites use this (raw value); display-storage
+    call sites wrap it in :func:`resolve_agent_model_value`.
     """
     if isinstance(raw, dict):
-        return raw.get("model")
+        model = raw.get("model")
+        if isinstance(model, str) and not model.strip():
+            return None
+        return model
     return raw
 
 
