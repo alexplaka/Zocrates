@@ -3,9 +3,17 @@
 (function() {
   let currentTraceData = null;
 
+  // trace.xhtml is served as application/xhtml+xml, so innerHTML parses the rendered
+  // template as XML, and XML 1.0 forbids the C0 controls U+0000-U+0008, U+000B, U+000C
+  // and U+000E-U+001F (\t, \n and \r are legal and survive; DEL U+007F is legal too).
+  // A single illegal control character (e.g. a form feed in PDF-derived step content)
+  // aborts the whole parse and blanks the window, so esc() replaces each illegal control
+  // with a single space — covering every interpolation (thoughts, agent text, tool
+  // returns, JSON highlighting, previews) by construction.
   function esc(s) {
     if (!s && s !== 0) return "";
     return String(s)
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")

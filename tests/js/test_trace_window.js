@@ -90,6 +90,50 @@ async function runTests() {
     env.window.updateTraceData({ steps: [], metadata });
   }
 
+  function renderWithSteps(steps, metadata = {}) {
+    env.window.updateTraceData({ steps, metadata });
+  }
+
+  // Shared XML-safety checks for the rendered template: trace.xhtml is served as
+  // application/xhtml+xml, so innerHTML parses the template as XML — a valueless
+  // attribute, an unbalanced tag or a raw "&" throws and blanks the whole window
+  // (this actually happened with a bare `hidden` attribute). The mock DOM is HTML-ish
+  // and silently accepts all three, so they must be checked explicitly.
+  function assertXmlSafeMarkup(html) {
+    // 1. No valueless attributes (XML requires a value for every attribute).
+    const tags = html.match(/<[a-zA-Z][^>]*>/g) || [];
+    for (const tag of tags) {
+      const inner = tag.replace(/^<[a-zA-Z][\w:-]*/, "").replace(/\/>?>$/, "");
+      // Drop every name="value" pair first, so words inside quoted values are
+      // not mistaken for attributes.
+      const withoutPairs = inner.replace(/[a-zA-Z_:][-\w:.]*\s*=\s*("[^"]*"|'[^']*')/g, "");
+      const bare = withoutPairs.match(/(?:^|\s)([a-zA-Z_:][-\w:.]*)(?=\s|$)/g) || [];
+      assert.deepStrictEqual(
+        bare.map((b) => b.trim()),
+        [],
+        `valueless attribute(s) break XML parsing in trace.xhtml: ${tag}`
+      );
+    }
+
+    // 2. Balanced tags.
+    const voids = new Set();
+    const stack = [];
+    for (const m of html.matchAll(/<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/g)) {
+      const [, closing, name, rest] = m;
+      if (rest.trimEnd().endsWith("/")) continue;   // self-closing
+      if (voids.has(name.toLowerCase())) continue;
+      if (closing) {
+        assert.strictEqual(stack.pop(), name, `unbalanced closing tag </${name}>`);
+      } else {
+        stack.push(name);
+      }
+    }
+    assert.deepStrictEqual(stack, [], "unclosed tags remain in the rendered markup");
+
+    // 3. No bare ampersands (esc() must have encoded them).
+    assert.ok(!/&(?!(amp|lt|gt|quot|#0?39|#\d+);)/.test(html), "raw & breaks XML parsing");
+  }
+
   // --- 1. Three distinct models across three roles -------------------------
   test("badge counts distinct models and the tooltip lists all labeled role lines", () => {
     render({
@@ -348,11 +392,6 @@ async function runTests() {
 
   // --- 13. Rendered markup must be XML-safe (trace.xhtml is XHTML) ---------
   test("rendered markup is well-formed enough for the XHTML document's innerHTML", () => {
-    // trace.xhtml is served as application/xhtml+xml, so innerHTML parses the
-    // template as XML: a valueless attribute, an unbalanced tag or a raw "&"
-    // throws and blanks the whole window (this actually happened with a bare
-    // `hidden` attribute). The mock DOM is HTML-ish and silently accepts all
-    // three, so it must be checked explicitly.
     render({
       model: "m/a",
       duration: 9.9,
@@ -361,44 +400,54 @@ async function runTests() {
       agent_models: { coordinator_agent: "qwen/qwen3.7-max", library_synthesizer_agent: "inception/mercury-2" },
     });
     const html = root.innerHTML;
+    assertXmlSafeMarkup(html);
 
-    // 1. No valueless attributes (XML requires a value for every attribute).
-    const tags = html.match(/<[a-zA-Z][^>]*>/g) || [];
-    for (const tag of tags) {
-      const inner = tag.replace(/^<[a-zA-Z][\w:-]*/, "").replace(/\/?>$/, "");
-      // Drop every name="value" pair first, so words inside quoted values are
-      // not mistaken for attributes.
-      const withoutPairs = inner.replace(/[a-zA-Z_:][-\w:.]*\s*=\s*("[^"]*"|'[^']*')/g, "");
-      const bare = withoutPairs.match(/(?:^|\s)([a-zA-Z_:][-\w:.]*)(?=\s|$)/g) || [];
-      assert.deepStrictEqual(
-        bare.map((b) => b.trim()),
-        [],
-        `valueless attribute(s) break XML parsing in trace.xhtml: ${tag}`
-      );
-    }
-
-    // 2. Balanced tags.
-    const voids = new Set();
-    const stack = [];
-    for (const m of html.matchAll(/<(\/?)([a-zA-Z][\w:-]*)([^>]*)>/g)) {
-      const [, closing, name, rest] = m;
-      if (rest.trimEnd().endsWith("/")) continue;   // self-closing
-      if (voids.has(name.toLowerCase())) continue;
-      if (closing) {
-        assert.strictEqual(stack.pop(), name, `unbalanced closing tag </${name}>`);
-      } else {
-        stack.push(name);
-      }
-    }
-    assert.deepStrictEqual(stack, [], "unclosed tags remain in the rendered markup");
-
-    // 3. No bare ampersands (esc() must have encoded them).
-    assert.ok(!/&(?!(amp|lt|gt|quot|#0?39|#\d+);)/.test(html), "raw & breaks XML parsing");
-
-    // 4. The boolean-attribute case specifically, as a readable regression pin.
+    // The boolean-attribute case specifically, as a readable regression pin.
     if (html.includes("model-tooltip")) {
       assert.ok(html.includes('hidden="hidden"'), 'hidden must be written as hidden="hidden" for XML');
     }
+  });
+
+  // --- 13b. Step templates must be XML-safe under hostile control characters ---
+  test("step templates render XML-safe markup for all step types under hostile control characters", () => {
+    // Step content is interpolated through esc(), but until esc() sanitized illegal
+    // C0 controls, a single form feed (plausible in PDF-derived text) in a thought or
+    // agent_text step aborted the XHTML innerHTML parse and blanked the whole trace
+    // window. The step templates were never validated at all before this test: the
+    // header-only renders above pass steps: [], which is how the bug escaped.
+    renderWithSteps([
+      { type: "thought", author: "coordinator_agent", content: "alpha\u000cbeta\ngamma\tdelta <b>& \"quoted\"</b> ]]> \u0001tail" },
+      { type: "tool_call", name: "search_corpus", args: { query: "x\u0001y", filter: "v\u000bw" } },
+      { type: "tool_return", name: "search_corpus", response: "raw\u000btext ]]> \u0007bell <tag>" },
+      { type: "agent_text", author: "synthesizer_agent", text: "note\u0007with\u0001mix \tkeep\nme & <x> \"q\"" },
+    ], { model: "m/a" });
+    const html = root.innerHTML;
+
+    // 1. Every step type actually rendered a template (the earlier renders in this
+    // suite validate only the header because their steps array is empty).
+    for (const cls of ["thought-body", "code-box", "note-body"]) {
+      assert.ok(html.includes(cls), `the ${cls} step template must be exercised`);
+    }
+    assert.strictEqual(html.match(/id="step-\d+"/g).length, 4, "all four step cards must render");
+
+    // 2. No illegal XML 1.0 C0 control may survive into the markup.
+    assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(html),
+      "rendered markup must contain no illegal XML 1.0 C0 control character");
+    // Explicit regression pins (covered by the class above, spelled out for readability):
+    assert.ok(!html.includes("\u000c"), "a form feed in step content must no longer survive into the markup");
+    assert.ok(!html.includes("\u0001"), "U+0001 must be sanitized away");
+    assert.ok(!html.includes("\u0007"), "a bell must be sanitized away");
+    assert.ok(!html.includes("\u000b"), "U+000B must be sanitized away");
+
+    // 3. The form-feed replacement is a single space (documented esc() contract).
+    assert.ok(html.includes("alpha beta"), "form feed must be replaced with a single space in step content");
+
+    // 4. Legal whitespace controls survive (\t and \n are legal XML 1.0).
+    assert.ok(html.includes("gamma\tdelta"), "tabs in step content must survive");
+    assert.ok(html.includes("keep\nme"), "newlines in step content must survive");
+
+    // 5. The markup must still be well-formed: tags, attributes and ampersands.
+    assertXmlSafeMarkup(html);
   });
 
   root.innerHTML = "";
