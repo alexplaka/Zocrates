@@ -2929,6 +2929,58 @@ async function runTests() {
     );
   });
 
+  // 53b. escapeTextModeUnderscores: line-break backslash parity and \(...\)/\[...\] math regions
+  test("escapeTextModeUnderscores: line-break parity and \\(…\\)/\\[…\\] math regions", () => {
+    const claims = require("../../zotero-plugin/addon/claims.js");
+
+    // B1: backslash parity. The command regex /\\text(?:bf|...)?\s*\{/ also matches the
+    // second backslash of a LaTeX line break, which must NOT be treated as a command:
+    // "\\\\text{x_i}" is "\\\\" (newline) followed by math "text{x_i}". Count the run of
+    // backslashes before the match; odd runs are escaped backslashes (skip), even runs
+    // (including 0) are real commands.
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\\\text{x_i}"), "\\\\text{x_i}",
+      "One line break (\\\\text): odd preceding run, group must stay unchanged");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\\\\\\\text{x_i}"), "\\\\\\\\text{x_i}",
+      "Two line breaks (\\\\\\\\text): odd preceding run, group must stay unchanged");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{x_i}"), "\\text{x\\_i}",
+      "No preceding backslash: a real text command");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\\\\\text{x_i}"), "\\\\\\text{x\\_i}",
+      "Line break then command (\\\\\\text): even preceding run, so the \\text IS a command");
+
+    // B2: \(...\) and \[…\] are math inside \text{} (KaTeX renders <msub> there), so
+    // their underscores are real subscripts and must stay untouched.
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate \\(x_i\\)}"), "\\text{rate \\(x_i\\)}",
+      "Inline \\(…\\) inside \\text{} is math: its subscript must survive");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate \\(a_b\\) c_d}"), "\\text{rate \\(a_b\\) c\\_d}",
+      "Only text-mode underscores are escaped; \\(…\\) content stays raw");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate \\[a_b\\] c_d}"), "\\text{rate \\[a_b\\] c\\_d}",
+      "Display \\[…\\] inside \\text{} is math too");
+
+    // Unmatched openers must not throw and must not leave the scan stuck: the tail of
+    // the group simply stays in math mode (unescaped).
+    assert.doesNotThrow(() => claims.escapeTextModeUnderscores("\\text{rate \\(a_b c_d}"),
+      "Unmatched \\( must not throw");
+    assert.strictEqual(claims.escapeTextModeUnderscores("\\text{rate \\(a_b c_d}"), "\\text{rate \\(a_b c_d}",
+      "Unmatched \\( leaves the rest of the group in math mode instead of getting stuck");
+
+    // Idempotence under double application for every case above.
+    const cases = [
+      "\\\\text{x_i}",
+      "\\\\\\\\text{x_i}",
+      "\\text{x_i}",
+      "\\\\\\text{x_i}",
+      "\\text{rate \\(x_i\\)}",
+      "\\text{rate \\(a_b\\) c_d}",
+      "\\text{rate \\[a_b\\] c_d}",
+      "\\text{rate \\(a_b c_d}",
+    ];
+    for (const input of cases) {
+      const once = claims.escapeTextModeUnderscores(input);
+      assert.strictEqual(claims.escapeTextModeUnderscores(once), once,
+        `Must be idempotent under double application: ${JSON.stringify(input)}`);
+    }
+  });
+
   // 54. renderRichContent: nested styling commands escape underscores and render
   test("renderRichContent: nested styling commands escape underscores and render", () => {
     const claims = require("../../zotero-plugin/addon/claims.js");
