@@ -11,6 +11,9 @@ from zocrates.utils.cost_calculator import (
     get_model_rates,
     aggregate_turn_cost,
     normalize_agent_role,
+    resolve_agent_model_value,
+    strip_model_provider_prefix,
+    unwrap_override_model,
 )
 from zocrates.utils.session_formatting import format_session_for_ui
 
@@ -406,5 +409,346 @@ def test_format_session_for_ui_cost_integration(mock_zotero_dir: Path):
     assert asst_msg["agent_models"]["library_synthesizer"] == "google/gemini-2.5-flash"
 
     assert "cost_usd" in asst_msg["usage"]
+    assert asst_msg["usage"]["agent_models"] == asst_msg["agent_models"]
+
+
+def _make_agent_event(author: str, model_version: str | None, usage_metadata: dict | None = None) -> MagicMock:
+    """Build a fake ADK-ish assistant event following this file's existing style."""
+    evt = MagicMock()
+    evt.author = author
+    evt.model_version = model_version
+    evt.usage_metadata = usage_metadata
+    return evt
+
+
+def test_strip_model_provider_prefix_unit_cases():
+    """Verify one-prefix stripping, byte-identical pass-through, and empty-input handling."""
+    # Each display prefix is stripped exactly once
+    assert strip_model_provider_prefix("openrouter/~z-ai/glm-flash-latest") == "~z-ai/glm-flash-latest"
+    assert strip_model_provider_prefix("openrouter_llm/google/gemini-2.5-flash") == "google/gemini-2.5-flash"
+    assert strip_model_provider_prefix("litellm/anthropic/claude-3-haiku") == "anthropic/claude-3-haiku"
+    assert strip_model_provider_prefix("ollama_chat/qwen2.5") == "qwen2.5"
+    assert strip_model_provider_prefix("ollama/gemma4:12b") == "gemma4:12b"
+
+    # "openai/" is a vendor namespace on the OpenRouter path, NOT a routing prefix:
+    # it must pass through byte-identical
+    assert strip_model_provider_prefix("openai/gpt-4o") == "openai/gpt-4o"
+    assert strip_model_provider_prefix("openai/meta-llama/Llama-3-8B-Instruct") == "openai/meta-llama/Llama-3-8B-Instruct"
+    # ... while a genuine routing prefix in front of an openai/* vendor slug IS stripped once
+    assert strip_model_provider_prefix("openrouter/openai/gpt-4o") == "openai/gpt-4o"
+
+    # Bare slugs pass through byte-identical (no lowercasing, no other mangling)
+    assert strip_model_provider_prefix("~z-ai/glm-flash-latest") == "~z-ai/glm-flash-latest"
+    assert strip_model_provider_prefix("nvidia/nemotron-3.5-lightning:free") == "nvidia/nemotron-3.5-lightning:free"
+    assert strip_model_provider_prefix("google/gemini-2.5-flash") == "google/gemini-2.5-flash"
+
+    # Empty / None / whitespace-only inputs
+    assert strip_model_provider_prefix(None) == ""
+    assert strip_model_provider_prefix("") == ""
+    assert strip_model_provider_prefix("   ") == ""
+
+    # Only ONE leading prefix is stripped
+    assert strip_model_provider_prefix("openrouter/openrouter/x") == "openrouter/x"
+
+    # A prefix appearing mid-string must NOT be stripped
+    assert strip_model_provider_prefix("vendor/openrouter/model") == "vendor/openrouter/model"
+    assert strip_model_provider_prefix("my-ollama_chat/model") == "my-ollama_chat/model"
+
+
+def test_resolve_agent_model_value_role_override_dicts():
+    """Verify role-override dicts resolve to their model id and empty overrides to empty string."""
+    assert (
+        resolve_agent_model_value({"model": "openrouter/~z-ai/glm-flash-latest", "thinking_level": "low"})
+        == "~z-ai/glm-flash-latest"
+    )
+    assert resolve_agent_model_value({"model": "google/gemini-2.5-flash"}) == "google/gemini-2.5-flash"
+    assert resolve_agent_model_value({"model": None}) == ""
+    assert resolve_agent_model_value({}) == ""
+    # unwrap_override_model exposes the RAW value (no stripping) for pricing call sites
+    assert unwrap_override_model({"model": "openrouter/google/gemini-2.5-flash"}) == "openrouter/google/gemini-2.5-flash"
+    assert unwrap_override_model({"model": None}) is None
+    assert unwrap_override_model("openrouter/~z-ai/glm-flash-latest") == "openrouter/~z-ai/glm-flash-latest"
+    assert unwrap_override_model(None) is None
+    # Plain strings behave like strip_model_provider_prefix
+    assert resolve_agent_model_value("openrouter/~z-ai/glm-flash-latest") == "~z-ai/glm-flash-latest"
+    assert resolve_agent_model_value(None) == ""
+
+
+def test_unwrap_override_model_whitespace_only_string_is_absent(mock_zotero_dir: Path):
+    """A whitespace-only override model must resolve to None, not a truthy "   ".
+
+    Regression: {"model": "   "} is truthy, so it bypassed callers' `or fallback`
+    / `if not evt_model` inheritance and stored "" in agent_models (and priced
+    an empty id). Non-empty values must keep unwrapping RAW, unstripped, and the
+    pricing call sites keep receiving raw values (frozen contract).
+    """
+    assert unwrap_override_model({"model": "   "}) is None
+    assert unwrap_override_model({"model": "\t\n "}) is None
+    assert unwrap_override_model({"model": ""}) is None
+    # Non-empty values keep unwrapping without stripping (frozen contract)
+    assert unwrap_override_model({"model": " openrouter/x "}) == " openrouter/x "
+    assert unwrap_override_model("   ") == "   "
+    assert resolve_agent_model_value({"model": "   "}) == ""
+
+    # The aggregate path falls through to the fallback instead of storing "":
+    cfg = {
+        "llm_model": "openrouter/google/gemini-2.5-flash",
+        "override_agent_models": {"library_search": {"model": "   ", "thinking_level": "low"}},
+    }
+    evt_search = _make_agent_event("library_search_agent", None)
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        _, agent_models = aggregate_turn_cost([evt_search], zotero_data_dir=mock_zotero_dir)
+    assert agent_models["library_search"] == "google/gemini-2.5-flash"
+    assert all(v for v in agent_models.values())
+
+
+def test_aggregate_turn_cost_collapses_mixed_spellings(mock_zotero_dir: Path):
+    """Mixed prefixed/bare spellings of the SAME model must collapse to one distinct value.
+
+    Mirrors the operator's real turn shape: the coordinator event carries a bare
+    LiteLLM slug, the library_search event has no model_version so it falls back
+    to the provider-prefixed config string, and the synthesizer ran another model.
+    """
+    cfg = {
+        "llm_model": "openrouter/~z-ai/glm-flash-latest",
+        "override_agent_models": {},
+    }
+    evt_coord = _make_agent_event(
+        "coordinator_agent",
+        "~z-ai/glm-flash-latest",  # bare slug from LiteLLM model_version
+        usage_metadata={
+            "prompt_token_count": 1000,
+            "candidates_token_count": 100,
+            "total_token_count": 1100,
+        },
+    )
+    evt_search = _make_agent_event(
+        "library_search_agent",
+        None,  # tool-call/return events carry no model_version -> prefixed config fallback
+    )
+    evt_synth = _make_agent_event(
+        "synthesizer_agent",
+        "google/gemini-2.5-flash",  # a genuinely different model
+        usage_metadata={
+            "prompt_token_count": 2000,
+            "candidates_token_count": 300,
+            "total_token_count": 2300,
+        },
+    )
+
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        turn_cost, agent_models = aggregate_turn_cost(
+            [evt_coord, evt_search, evt_synth],
+            zotero_data_dir=mock_zotero_dir,
+        )
+
+    assert agent_models == {
+        "coordinator": "~z-ai/glm-flash-latest",
+        "library_search": "~z-ai/glm-flash-latest",
+        "library_synthesizer": "google/gemini-2.5-flash",
+    }
+    # Same model under two roles must collapse: exactly 2 distinct values, not 3
+    assert len(set(agent_models.values())) == 2
+    assert all(not v.startswith("openrouter/") for v in agent_models.values())
+    assert "" not in agent_models.values()
+    assert turn_cost >= 0.0
+
+
+def test_aggregate_turn_cost_resolves_dict_overrides_without_empty_values(mock_zotero_dir: Path):
+    """Role-override dicts yield their model id; overrides without a model fall through to the fallback.
+
+    The library_search event carries usage_metadata so the pricing branch runs
+    end-to-end: a revert to storing the override dict (instead of unwrapping its
+    model id) yields 0.0 here and fails the turn_cost assertion, and the
+    agent_models assertions fail if the stored value is not normalized. Rate
+    lookup normalizes routing prefixes internally, so this comparison is not
+    prefix-sensitive — the raw-pricing contract is pinned file-wide by
+    test_aggregate_turn_cost_strips_only_one_doubled_prefix.
+    """
+    cfg = {
+        "llm_model": "google/gemini-2.5-flash",
+        "override_agent_models": {
+            "library_search": {"model": "openrouter/google/gemini-2.5-flash", "thinking_level": "low"},
+            "coordinator": {"model": None, "thinking_level": "medium"},
+            "library_synthesizer": {},
+        },
+    }
+    evt_coord = _make_agent_event("coordinator_agent", None)
+    evt_search = _make_agent_event(
+        "library_search_agent",
+        None,
+        usage_metadata={
+            "prompt_token_count": 3000,
+            "candidates_token_count": 400,
+            "cached_content_token_count": 1000,
+            "total_token_count": 3400,
+        },
+    )
+    evt_synth = _make_agent_event("synthesizer_agent", None)
+
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        turn_cost, agent_models = aggregate_turn_cost(
+            [evt_coord, evt_search, evt_synth],
+            zotero_data_dir=mock_zotero_dir,
+        )
+
+    assert agent_models["library_search"] == "google/gemini-2.5-flash"
+    # {model: None} / {} overrides fall through to the fallback, never store a dict or ""
+    assert agent_models["coordinator"] == "google/gemini-2.5-flash"
+    assert agent_models["library_synthesizer"] == "google/gemini-2.5-flash"
+    assert all(v for v in agent_models.values())
+    # Non-str model values out of hand-edited JSON must not crash and coerce via str()
+    assert resolve_agent_model_value({"model": 123}) == "123"
+
+    # Pricing runs on the RAW prefixed override value (calculate_event_cost
+    # normalizes routing prefixes internally, so both spellings price the same;
+    # this comparison pins that pricing still happens at all — a stored-dict
+    # revert yields 0.0 here and fails)
+    raw_expected = calculate_event_cost(
+        "openrouter/google/gemini-2.5-flash", 3000, 400, cached_tokens=1000, zotero_data_dir=mock_zotero_dir
+    )
+    assert raw_expected > 0.0
+    assert pytest.approx(turn_cost, rel=1e-9) == raw_expected
+
+
+def test_aggregate_turn_cost_plain_string_override_value(mock_zotero_dir: Path):
+    """A non-dict override value (reachable via /config) must not crash and must resolve + price.
+
+    Regression: the previous `.get(role, {}).get("model")` chains raised
+    AttributeError on plain-string override values, surfacing as HTTP 500.
+    """
+    cfg = {
+        "llm_model": "google/gemini-2.5-flash",
+        "override_agent_models": {"library_search": "openrouter/google/gemini-2.5-flash"},
+    }
+    evt_search = _make_agent_event(
+        "library_search_agent",
+        None,
+        usage_metadata={
+            "prompt_token_count": 2000,
+            "candidates_token_count": 300,
+            "total_token_count": 2300,
+        },
+    )
+
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        turn_cost, agent_models = aggregate_turn_cost([evt_search], zotero_data_dir=mock_zotero_dir)
+
+    assert agent_models["library_search"] == "google/gemini-2.5-flash"
+    # Pricing saw the RAW prefixed string value
+    raw_expected = calculate_event_cost(
+        "openrouter/google/gemini-2.5-flash", 2000, 300, zotero_data_dir=mock_zotero_dir
+    )
+    assert raw_expected > 0.0
+    assert pytest.approx(turn_cost, rel=1e-9) == raw_expected
+
+
+def test_aggregate_turn_cost_pricing_unaffected_by_prefix(mock_zotero_dir: Path):
+    """Normalization must not shift rate lookup: prefixed and bare model ids cost the same."""
+    usage = {
+        "prompt_token_count": 3000,
+        "candidates_token_count": 400,
+        "cached_content_token_count": 1000,
+        "total_token_count": 3400,
+    }
+    evt_prefixed = _make_agent_event("synthesizer_agent", "openrouter/google/gemini-2.5-flash", usage)
+    evt_bare = _make_agent_event("synthesizer_agent", "google/gemini-2.5-flash", usage)
+
+    cost_prefixed, models_prefixed = aggregate_turn_cost(
+        [evt_prefixed], default_model="google/gemini-2.5-flash", zotero_data_dir=mock_zotero_dir
+    )
+    cost_bare, models_bare = aggregate_turn_cost(
+        [evt_bare], default_model="google/gemini-2.5-flash", zotero_data_dir=mock_zotero_dir
+    )
+
+    assert cost_prefixed > 0.0
+    assert pytest.approx(cost_prefixed, rel=1e-9) == cost_bare
+    expected = calculate_event_cost(
+        "google/gemini-2.5-flash", 3000, 400, cached_tokens=1000, zotero_data_dir=mock_zotero_dir
+    )
+    assert pytest.approx(cost_prefixed, rel=1e-6) == expected
+
+    # Stored map is normalized, but rate behavior itself is unchanged
+    assert models_prefixed == models_bare == {"library_synthesizer": "google/gemini-2.5-flash"}
+    assert get_model_rates("openrouter/google/gemini-2.5-flash", zotero_data_dir=mock_zotero_dir) == (
+        get_model_rates("google/gemini-2.5-flash", zotero_data_dir=mock_zotero_dir)
+    )
+
+
+def test_format_session_for_ui_forwards_unprefixed_agent_models(mock_zotero_dir: Path):
+    """The session-formatting payload forwards the (now normalized) agent_models dict unchanged.
+
+    Discriminating: the assistant event carries NO model_version, so the only
+    source for the stored value is the provider-PREFIXED config fallback — the
+    assertion on unprefixed payload values fails if normalization is reverted.
+    """
+    cfg = {
+        "llm_model": "openrouter/~z-ai/glm-flash-latest",
+        "override_agent_models": {},
+    }
+    user_part = MagicMock()
+    user_part.thought = False
+    user_part.text = "Hi"
+    user_part.function_call = None
+    user_part.function_response = None
+    evt_user = MagicMock()
+    evt_user.author = "user"
+    evt_user.timestamp = 100.0
+    evt_user.content = MagicMock()
+    evt_user.content.parts = [user_part]
+    evt_user.actions = None
+    evt_user.usage_metadata = None
+
+    asst_part = MagicMock()
+    asst_part.thought = False
+    asst_part.text = "Answer"
+    asst_part.function_call = None
+    asst_part.function_response = None
+    evt_coord = MagicMock()
+    evt_coord.author = "coordinator_agent"
+    evt_coord.model_version = None  # force the prefixed config fallback (openrouter/~z-ai/...)
+    evt_coord.timestamp = 105.0
+    evt_coord.content = MagicMock()
+    evt_coord.content.parts = [asst_part]
+    evt_coord.actions = None
+    evt_coord.usage_metadata = {
+        "prompt_token_count": 1500,
+        "candidates_token_count": 200,
+        "total_token_count": 1700,
+    }
+
+    session = MagicMock()
+    session.id = "test_session_mixed_models"
+    session.state = {"session_title": "Mixed Spellings"}
+    session.events = [evt_user, evt_coord]
+
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        ui_data = format_session_for_ui(session, zotero_data_dir=mock_zotero_dir)
+
+    asst_msg = [m for m in ui_data["messages"] if m["role"] == "assistant"][0]
+    assert asst_msg["agent_models"]["coordinator"] == "~z-ai/glm-flash-latest"
+    assert asst_msg["usage"]["agent_models"]["coordinator"] == "~z-ai/glm-flash-latest"
+    assert all(not v.startswith("openrouter/") for v in asst_msg["agent_models"].values())
+    assert all(not v.startswith("openrouter/") for v in asst_msg["usage"]["agent_models"].values())
+    assert "cost_usd" in asst_msg["usage"]
     assert asst_msg["usage"]["cost_usd"] == asst_msg["turn_cost_usd"]
-    assert "agent_models" in asst_msg["usage"]
+    assert asst_msg["usage"]["agent_models"] == asst_msg["agent_models"]
+
+
+def test_aggregate_turn_cost_strips_only_one_doubled_prefix(mock_zotero_dir: Path):
+    """History-path parity pin: a doubled routing prefix collapses to exactly one strip.
+
+    The live SSE writer (fast_api_app._stream_runner_events) is pinned to the
+    same result by test_stream_runner_events_agent_models_normalized_and_parity in
+    tests/unit/test_api_endpoints.py.
+    """
+    cfg = {
+        "llm_model": "openrouter/openrouter/x",
+        "override_agent_models": {"library_search": {"model": "openrouter/openrouter/x"}},
+    }
+    evt_search = _make_agent_event("library_search_agent", None)  # falls through to the override
+
+    with patch("zocrates.config.load_zocrates_config", return_value=cfg):
+        _, agent_models = aggregate_turn_cost([evt_search], zotero_data_dir=mock_zotero_dir)
+
+    assert agent_models["library_search"] == "openrouter/x"

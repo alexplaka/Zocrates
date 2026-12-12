@@ -99,6 +99,50 @@
       font-weight: 600;
     }
 
+    /* In-window model tooltip: Gecko collapses newlines in native `title`
+       tooltips, so each agent model renders as its own block row here. */
+    #model-tooltip {
+      position: fixed;
+      z-index: 9999;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 11px;
+      color: var(--text-main);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+      max-width: 460px;
+      pointer-events: none;
+    }
+
+    #model-tooltip[hidden] {
+      display: none;
+    }
+
+    #model-tooltip .tt-header {
+      color: var(--text-muted);
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+
+    #model-tooltip .tt-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 1px 0;
+    }
+
+    #model-tooltip .tt-role {
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    #model-tooltip .tt-model {
+      color: var(--text-main);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
     .header-actions {
       display: flex;
       align-items: center;

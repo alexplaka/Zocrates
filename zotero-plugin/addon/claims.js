@@ -359,6 +359,82 @@
     }
   }
 
+  // KaTeX rejects '_' inside text-mode commands (\text, \textbf, \textit, \texttt,
+  // \textrm, \textsf, \textmd, \textup, \textnormal): subscripts are invalid in text
+  // mode, and real LaTeX errors there too. Escape unescaped underscores so content like
+  // \text{[:HAS_ENTITY]} renders instead of failing. Text-command groups are matched by a
+  // one-pass balanced-brace scan, so groups with nested braces (\textbf{\textcolor{red}{X_Y}},
+  // \text{rate {per} second_x}) are handled too. Matches preceded by an odd run of
+  // backslashes are the escaped backslash of a LaTeX line break ("\\text" = "\\" followed
+  // by math "text"), not a command, and are skipped. Nested math ($...$, \(...\),
+  // \[...\]) inside the group is left untouched, because KaTeX supports it there and '_'
+  // is a real subscript. Keep byte-identical with the sibling copy.
+  function escapeTextModeUnderscores(math) {
+    const source = String(math == null ? "" : math);
+    const bracePairs = buildBracePairs(source);
+    if (bracePairs.size === 0) return source;
+    const commandRe = /\\text(?:bf|it|tt|rm|sf|md|up|normal)?\s*\{/g;
+    let result = "";
+    let copiedUpTo = 0;
+    let match;
+    while ((match = commandRe.exec(source)) !== null) {
+      // Backslash parity: the command regex also matches the second backslash of a
+      // LaTeX line break ("\\text{x_i}" = "\\" + math "text{x_i}"). Count the run of
+      // consecutive backslashes immediately before the match; an odd run means the
+      // matched backslash itself is escaped (part of "\\"), so this is not a text
+      // command and the group must be left untouched.
+      let backslashes = 0;
+      for (let i = match.index - 1; i >= 0 && source[i] === "\\"; i--) backslashes++;
+      if (backslashes % 2 === 1) continue;
+      const openBrace = match.index + match[0].length - 1;
+      const closeBrace = bracePairs.get(openBrace);
+      if (closeBrace === undefined) continue; // unbalanced: leave this group untouched
+      const content = source.slice(openBrace + 1, closeBrace);
+      result += source.slice(copiedUpTo, openBrace + 1) + escapeUnderscoresInText(content);
+      copiedUpTo = closeBrace;
+      commandRe.lastIndex = closeBrace + 1; // group content already handled
+    }
+    return result + source.slice(copiedUpTo);
+  }
+
+  // One-pass balanced-brace index map; escaped characters (\\, \{, \}) are skipped.
+  function buildBracePairs(text) {
+    const pairs = new Map();
+    const stack = [];
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === "\\") { i++; continue; }
+      if (ch === "{") stack.push(i);
+      else if (ch === "}") { const open = stack.pop(); if (open !== undefined) pairs.set(open, i); }
+    }
+    return pairs;
+  }
+
+  // Escape unescaped underscores outside nested math segments ($...$, \(...\),
+  // \[...\]) only. KaTeX treats \(...\) and \[...\] inside \text{} as math too, so
+  // their underscores are real subscripts and must stay untouched. Escaped characters
+  // are consumed as two-character sequences (openers and closers included); unmatched
+  // closers are harmless and unmatched openers just leave the tail unescaped (no throw,
+  // no stuck scan).
+  function escapeUnderscoresInText(content) {
+    let out = "";
+    let inMath = false;
+    for (let i = 0; i < content.length; i++) {
+      const ch = content[i];
+      if (ch === "\\") {
+        const next = i + 1 < content.length ? content[i + 1] : "";
+        if (next === "(" || next === "[") inMath = true;
+        else if (next === ")" || next === "]") inMath = false;
+        out += ch + next;
+        i++;
+        continue;
+      }
+      if (ch === "$") { inMath = !inMath; out += ch; continue; }
+      out += ch === "_" && !inMath ? "\\_" : ch;
+    }
+    return out;
+  }
+
   function renderRichContent(rawText, isBlock = false) {
     if (!rawText && rawText !== 0) return "";
     let text = String(rawText).trim();
@@ -414,7 +490,8 @@
       let renderedMath = "";
       if (katexLib && typeof katexLib.renderToString === "function") {
         try {
-          renderedMath = katexLib.renderToString(math, {
+          const safeMath = escapeTextModeUnderscores(math);
+          renderedMath = katexLib.renderToString(safeMath, {
             displayMode: type === 'block',
             throwOnError: false
           });
@@ -1684,6 +1761,9 @@
       renderTable: renderTableRows,
       renderTableRows,
       buildHighlightedPassage,
+      escapeTextModeUnderscores,
+      buildBracePairs,
+      escapeUnderscoresInText,
       renderRichContent,
       sanitizeHTML,
       formatSourceAuthorYear,

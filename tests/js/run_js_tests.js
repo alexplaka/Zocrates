@@ -28,11 +28,12 @@ const testSuites = [
   { name: "Preferences", runner: require("./test_preferences.js") },
   { name: "AgentModelTransparency", runner: require("./test_agent_model_transparency.js") },
   { name: "ClaimsColumnResizing", runner: require("./test_claims_column_resizing.js") },
+  { name: "TraceWindow", runner: require("./test_trace_window.js") },
 ];
 
 async function runAllSuites() {
   console.log("========================================================");
-  console.log("Starting Zocrates Front-End JavaScript Test Suite (23 modules)");
+  console.log("Starting Zocrates Front-End JavaScript Test Suite (24 modules)");
   console.log("========================================================");
 
   resetTestStats();
