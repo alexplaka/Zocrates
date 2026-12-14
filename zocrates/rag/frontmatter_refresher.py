@@ -9,6 +9,7 @@ DOI, URL) without triggering PDF/HTML reconversion, OCR, or embedding models.
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
@@ -34,8 +35,51 @@ from zocrates.rag.zotero_db import ZoteroDB
 
 logger = logging.getLogger(__name__)
 
-# Single-flight mutex protecting concurrent refresh sweeps (e.g. startup vs sync)
-_REFRESH_LOCK = threading.Lock()
+# Single-flight mutex protecting concurrent refresh sweeps (e.g. startup vs sync).
+# Reentrant because ``sync_stale_metadata`` holds it across its dispatch to
+# ``refresh_bundle_frontmatter``.
+_REFRESH_LOCK = threading.RLock()
+
+# ``sync_state`` key holding the persisted collection-catalog snapshot.
+_SYNC_STATE_COLLECTIONS_KEY = "collections_catalog"
+
+
+def _read_sync_state(conn: sqlite3.Connection, key: str) -> str | None:
+    """Return a persisted ``sync_state`` value, or None when absent or unreadable."""
+    try:
+        row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("sync_state read failed for %s: %s", key, exc)
+        return None
+    return row["value"] if row is not None else None
+
+
+def _parse_collection_snapshot(raw: str | None) -> dict[str, str] | None:
+    """Parse a persisted collection-catalog snapshot; None when absent or corrupt."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {str(k): str(v) for k, v in data.items()}
+
+
+def _write_collection_snapshot(cache_dir: Path, catalog: dict[str, str]) -> None:
+    """Persist the collection-catalog snapshot into ``conversion_meta.db``."""
+    payload = json.dumps(catalog, sort_keys=True)
+    try:
+        with _open_meta_db(cache_dir) as conn:
+            conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_SYNC_STATE_COLLECTIONS_KEY, payload),
+            )
+            conn.commit()
+    except sqlite3.Error as exc:
+        logger.warning("Failed to persist collection catalog snapshot: %s", exc)
 
 
 def refresh_bundle_frontmatter(
@@ -75,6 +119,11 @@ def refresh_bundle_frontmatter(
     if not meta_db_path.exists():
         logger.info("No conversion_meta.db found at %s; nothing to refresh", meta_db_path)
         return {"total": 0, "updated": 0, "skipped": 0, "errored": 0}
+
+    # Watermark stamped into ``updated_at`` after a refresh. Captured before any
+    # Zotero row is read so that an item edited *during* the sweep still compares
+    # newer than the watermark on the next sweep instead of being masked.
+    sweep_started_at = datetime.now(timezone.utc).isoformat()
 
     db = ZoteroDB(sqlite_path, storage_dir)
 
@@ -405,7 +454,7 @@ def refresh_bundle_frontmatter(
 
             # 5. Update conversion_meta.db (only record updated_at if FTS succeeded)
             new_char_count = len(full_markdown)
-            now_ts = datetime.now(timezone.utc).isoformat()
+            now_ts = sweep_started_at
             try:
                 with _open_meta_db(cache_dir) as meta_conn:
                     if fts_succeeded:
@@ -462,7 +511,7 @@ def refresh_bundle_frontmatter(
         # Batch update updated_at for no-op skipped items in a single transaction
         if noop_skipped_keys and not dry_run:
             try:
-                now_ts = datetime.now(timezone.utc).isoformat()
+                now_ts = sweep_started_at
                 with _open_meta_db(cache_dir) as meta_conn:
                     meta_conn.executemany(
                         "UPDATE conversion_meta SET updated_at = ? WHERE item_key = ?",
@@ -489,11 +538,23 @@ def sync_stale_metadata(
     store: VectorStore | None = None,
     cache_dir: Path | None = None,
 ) -> dict[str, int]:
-    """Scan all cached items and refresh any whose Zotero metadata has been modified.
+    """Scan cached bundles and refresh any whose Zotero metadata diverged.
 
-    Performs a lightweight timestamp comparison (<5ms) between conversion_meta.db
-    and zotero.sqlite. Only items whose source metadata was modified since
-    conversion are dispatched to refresh_bundle_frontmatter.
+    Combines two staleness signals:
+
+    1. Item timestamps: items whose ``clientDateModified``/``dateModified`` is newer
+       than the bundle watermark (``COALESCE(updated_at, converted_at)``).
+    2. Collection-catalog snapshot: Zotero records a collection rename only on the
+       ``collections`` row, so renames are invisible to item timestamps. The
+       ``{collection_key: name}`` catalog is persisted in ``conversion_meta.db``
+       (``sync_state``) and diffed on every sweep. Renames and additions narrow the
+       dispatch to the affected collections' members; deletions fall back to a full
+       pass (Zotero tombstones the collection in ``deletedCollections`` while leaving
+       its ``collectionItems`` rows behind, and a purge removes the catalog row), as
+       does a first sweep on a library that already has collections or tombstones.
+
+    ``text/note`` and ``text/zotero-metadata`` bundles are excluded: the underlying
+    writer skips them, so dispatching them would repeat on every sweep forever.
 
     Args:
         zotero_dir: Root Zotero profile directory.
@@ -504,9 +565,11 @@ def sync_stale_metadata(
 
     Returns:
         Summary dict containing counts of total, updated, skipped, and errored items.
-        When stale items are found, total reflects the count of stale items dispatched
-        to refresh_bundle_frontmatter; when no items are stale, total and skipped reflect
-        the full count of checked cached bundles.
+        When stale items are found, total reflects the count of dispatched items;
+        when nothing is stale, total and skipped reflect the full count of checked
+        cached bundles. In the fallback full pass, total reflects all
+        ``conversion_meta`` rows, including the non-refreshable ``text/note`` and
+        ``text/zotero-metadata`` rows that are counted under skipped.
     """
     if cache_dir is None:
         cache_dir = get_corpus_dir(zotero_dir)
@@ -523,11 +586,13 @@ def sync_stale_metadata(
         if "updated_at" in cols:
             rows = conn.execute(
                 "SELECT item_key, parent_item_key, COALESCE(updated_at, converted_at) AS converted_at "
-                "FROM conversion_meta"
+                "FROM conversion_meta "
+                "WHERE content_type NOT IN ('text/note', 'text/zotero-metadata')"
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT item_key, parent_item_key, converted_at FROM conversion_meta"
+                "SELECT item_key, parent_item_key, converted_at FROM conversion_meta "
+                "WHERE content_type NOT IN ('text/note', 'text/zotero-metadata')"
             ).fetchall()
 
     if not rows:
@@ -546,16 +611,65 @@ def sync_stale_metadata(
         return {"total": len(rows), "updated": 0, "skipped": len(rows), "errored": 0}
 
     db = ZoteroDB(sqlite_path, storage_dir)
-    stale_keys = db.get_stale_item_keys(converted_map, key_to_atts)
 
-    if not stale_keys:
-        return {"total": len(rows), "updated": 0, "skipped": len(rows), "errored": 0}
+    # Hold the (reentrant) refresh lock across the snapshot read, the dispatch, and
+    # the snapshot commit so concurrent sweeps cannot both run and race the snapshot.
+    with _REFRESH_LOCK:
+        with _open_meta_db(cache_dir) as conn:
+            stored_snapshot = _read_sync_state(conn, _SYNC_STATE_COLLECTIONS_KEY)
+        stored_catalog = _parse_collection_snapshot(stored_snapshot)
+        current_catalog = db.get_collection_catalog()
 
-    return refresh_bundle_frontmatter(
-        zotero_dir=zotero_dir,
-        target_keys=stale_keys,
-        dry_run=dry_run,
-        sanitize_images=sanitize_images,
-        store=store,
-        cache_dir=cache_dir,
-    )
+        full_pass = False
+        catalog_keys: set[str] = set()
+        if stored_catalog is None:
+            # First sweep since the snapshot feature landed: self-heal pre-existing
+            # collection drift once. An empty catalog needs no pass unless the library
+            # carries collection tombstones (a collection may have been deleted before
+            # the snapshot existed, leaving stale memberships on disk).
+            full_pass = bool(current_catalog) or db.has_deleted_collections()
+        elif set(stored_catalog) - set(current_catalog):
+            # A collection left the catalog (a Zotero tombstone, or a full purge). Its
+            # affected bundles cannot be resolved by membership any more, so re-derive
+            # everything.
+            full_pass = True
+        else:
+            changed_keys = {
+                col_key
+                for col_key, col_name in current_catalog.items()
+                if stored_catalog.get(col_key) != col_name
+            }
+            if changed_keys:
+                for member_key in db.get_member_item_keys(sorted(changed_keys)):
+                    catalog_keys.update(key_to_atts.get(member_key, []))
+
+        catalog_dirty = stored_catalog != current_catalog
+
+        target_keys: list[str] | None = None
+        if not full_pass:
+            stale_keys = set(db.get_stale_item_keys(converted_map, key_to_atts)) | catalog_keys
+            if not stale_keys:
+                if catalog_dirty and not dry_run:
+                    _write_collection_snapshot(cache_dir, current_catalog)
+                return {
+                    "total": len(rows),
+                    "updated": 0,
+                    "skipped": len(rows),
+                    "errored": 0,
+                }
+            target_keys = sorted(stale_keys)
+
+        res = refresh_bundle_frontmatter(
+            zotero_dir=zotero_dir,
+            target_keys=target_keys,
+            dry_run=dry_run,
+            sanitize_images=sanitize_images,
+            store=store,
+            cache_dir=cache_dir,
+        )
+
+        # Only advance the snapshot when nothing errored, so a partial pass retries.
+        if catalog_dirty and not dry_run and not res.get("errored"):
+            _write_collection_snapshot(cache_dir, current_catalog)
+
+        return res

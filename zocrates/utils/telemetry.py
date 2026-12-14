@@ -707,6 +707,17 @@ def setup_file_logging(log_dir: Path) -> None:
 
     root_logger = logging.getLogger()
 
+    # Python only consults the *emitting* logger's level (ancestor levels are not
+    # checked during propagation), so raising just the Zocrates namespaces surfaces
+    # our own INFO records — including sweep completions — in the file handler
+    # without flooding it with third-party INFO from httpx/chromadb/ADK. The
+    # backend runs as ``python -m zocrates.fast_api_app``, so its module logger
+    # is ``__main__``.
+    for _logger_name in ("zocrates", "__main__"):
+        _logger = logging.getLogger(_logger_name)
+        if not _logger.isEnabledFor(logging.INFO):
+            _logger.setLevel(logging.INFO)
+
     # Avoid duplicate handlers if called more than once
     for handler in root_logger.handlers:
         if isinstance(handler, logging.handlers.RotatingFileHandler) and (
@@ -728,4 +739,4 @@ def setup_file_logging(log_dir: Path) -> None:
     )
     handler.setLevel(logging.DEBUG)
     root_logger.addHandler(handler)
-    logging.info("File logging enabled: %s", log_path)
+    logging.getLogger(__name__).info("File logging enabled: %s", log_path)
