@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -89,6 +90,7 @@ def refresh_bundle_frontmatter(
     sanitize_images: bool = False,
     store: VectorStore | None = None,
     cache_dir: Path | None = None,
+    parent_map: Mapping[str, tuple[str | None, str | None]] | None = None,
 ) -> dict[str, int]:
     """Refresh YAML frontmatter and associated artifacts across target or all cached bundles.
 
@@ -101,6 +103,13 @@ def refresh_bundle_frontmatter(
         store: Optional existing VectorStore instance for FTS5 and Chroma updates.
         cache_dir: Optional explicit corpus directory. Defaults to
             zotero_dir / "zocrates-data" / "corpus".
+        parent_map: Optional ``{attachment_key: (parent_key, parent_item_type)}`` map
+            from ``ZoteroDB.get_attachment_parent_map()``. When supplied, an attachment
+            whose live parent is known overrides a stored ``parent_item_key`` (repairing
+            bundles converted while the attachment was still standalone). Keys absent
+            from the map, and attachments whose live state is standalone, keep the
+            stored parent and skip all parent-linkage writes. Defaults to None
+            (legacy/direct callers: stored values only, no parent-linkage writes).
 
     Returns:
         Summary dict containing counts of total, updated, skipped, and errored items.
@@ -157,7 +166,21 @@ def refresh_bundle_frontmatter(
             if r["content_type"] in ("text/note", "text/zotero-metadata"):
                 skipped += 1
                 continue
-            parent_key = r["parent_item_key"]
+            # Three-state parent resolution: a live parent in ``parent_map`` wins over
+            # the stored value; keys absent from the map (trashed attachment or trashed
+            # parent), standalone live attachments, and calls without a parent map
+            # (legacy/direct callers) leave the stored parent alone and suppress
+            # linkage writes (``live_parent_authoritative`` is False).
+            parent_key = r["parent_item_key"] or None
+            parent_type_hint = r["parent_item_type"] or None
+            live_parent_authoritative = False
+            if parent_map is not None and item_key in parent_map:
+                live_parent, live_type = parent_map[item_key]
+                if live_parent:
+                    parent_key = live_parent
+                    if live_type:
+                        parent_type_hint = live_type
+                    live_parent_authoritative = True
             bundle_dir = cache_dir / item_key
             doc_path = bundle_dir / "document.md"
 
@@ -166,18 +189,26 @@ def refresh_bundle_frontmatter(
                 skipped += 1
                 continue
 
-            # Query fresh metadata from Zotero DB with single retry resilience
+            # Query fresh metadata from Zotero DB with single retry resilience.
+            # ``parent_resolved`` records whether the *parent* lookup actually found a
+            # live parent; the attachment fallback supplies bibliographic fields only
+            # and must never contribute its own ``attachment`` item type.
             parent_item = None
+            parent_resolved = False
             try:
                 if parent_key:
                     parent_item = db.get_item_by_key(parent_key)
+                    parent_resolved = parent_item is not None
                 if not parent_item:
                     parent_item = db.get_item_by_key(item_key)
             except Exception as exc:
                 time.sleep(0.25)
+                parent_item = None
+                parent_resolved = False
                 try:
                     if parent_key:
                         parent_item = db.get_item_by_key(parent_key)
+                        parent_resolved = parent_item is not None
                     if not parent_item:
                         parent_item = db.get_item_by_key(item_key)
                 except Exception as retry_exc:
@@ -204,7 +235,11 @@ def refresh_bundle_frontmatter(
                 if parent_item and parent_item.title
                 else (r["title"] if "title" in col_keys and r["title"] else "")
             )
-            p_type = parent_item.item_type if parent_item else r["parent_item_type"]
+            p_type = (
+                parent_item.item_type
+                if (parent_resolved and parent_item and parent_item.item_type)
+                else parent_type_hint
+            )
             colls = parent_item.collections if parent_item else []
             authors = parent_item.creators if parent_item else None
             year = parent_item.year if parent_item else None
@@ -328,25 +363,52 @@ def refresh_bundle_frontmatter(
                     toc_out_of_sync = True
 
             # Self-healing check: verify if chunk_meta has drifted Chunk 0 line boundary
+            # or stale parent_item_key values (the active-scope join key) on any chunk.
             chunk_meta_out_of_sync = False
+            chunk_meta_parents: set[str] = set()
+            has_chunk_meta_rows = False
             if fts_available:
                 try:
                     with _open_fts_db(fts_path) as conn:
-                        cm_row = conn.execute(
-                            "SELECT chunk_type, line_end FROM chunk_meta WHERE item_key = ? AND chunk_index = 0",
+                        cm_rows = conn.execute(
+                            "SELECT chunk_index, chunk_type, line_end, parent_item_key "
+                            "FROM chunk_meta WHERE item_key = ?",
                             (item_key,),
-                        ).fetchone()
-                        if cm_row and cm_row["chunk_type"] == "frontmatter":
-                            if cm_row["line_end"] is not None and cm_row["line_end"] != old_fm_lines:
-                                chunk_meta_out_of_sync = True
+                        ).fetchall()
+                    for cm_row in cm_rows:
+                        has_chunk_meta_rows = True
+                        chunk_meta_parents.add(cm_row["parent_item_key"] or "")
+                        if (
+                            cm_row["chunk_index"] == 0
+                            and cm_row["chunk_type"] == "frontmatter"
+                            and cm_row["line_end"] is not None
+                            and cm_row["line_end"] != old_fm_lines
+                        ):
+                            chunk_meta_out_of_sync = True
                 except Exception:
                     pass
+
+            resolved_parent = parent_key or ""
+            # Linkage writes are only authoritative when the attachment has a live
+            # parent in the parent map; unknown parent state and legacy/direct callers
+            # (parent_map=None) never write parent-linkage columns.
+            parent_changed = live_parent_authoritative and (
+                resolved_parent != (r["parent_item_key"] or "")
+                or (p_type or "") != (r["parent_item_type"] or "")
+            )
+            chunk_meta_parent_out_of_sync = (
+                live_parent_authoritative
+                and has_chunk_meta_rows
+                and any(p != resolved_parent for p in chunk_meta_parents)
+            )
 
             if (
                 new_fm_normalized == old_fm_normalized
                 and not body_changed
                 and not toc_out_of_sync
                 and not chunk_meta_out_of_sync
+                and not parent_changed
+                and not chunk_meta_parent_out_of_sync
             ):
                 if not dry_run:
                     noop_skipped_keys.append(item_key)
@@ -430,6 +492,14 @@ def refresh_bundle_frontmatter(
                                 "WHERE item_key = ? AND chunk_index > 0",
                                 (shift_amount, shift_amount, item_key),
                             )
+
+                        # Persist the resolved parent linkage on every chunk; active-scope
+                        # retrieval (search_corpus item_key="active") joins on chunk_meta.parent_item_key.
+                        if parent_changed or chunk_meta_parent_out_of_sync:
+                            conn.execute(
+                                "UPDATE chunk_meta SET parent_item_key = ? WHERE item_key = ?",
+                                (parent_key, item_key),
+                            )
                         conn.commit()
                 except Exception as fts_exc:
                     fts_succeeded = False
@@ -449,7 +519,10 @@ def refresh_bundle_frontmatter(
                 try:
                     if is_fm_chunk:
                         store.update_chunk_text_preserve_vector(f"{item_key}::0", new_fm)
-                    store.update_metadata(item_key, {"document_title": title})
+                    chroma_meta = {"document_title": title}
+                    if live_parent_authoritative:
+                        chroma_meta["parent_item_key"] = parent_key or ""
+                    store.update_metadata(item_key, chroma_meta)
                 except Exception as chroma_exc:
                     logger.warning(
                         "Failed to update Chroma metadata for %s: %s",
@@ -486,6 +559,12 @@ def refresh_bundle_frontmatter(
                         meta_conn.execute(
                             "UPDATE conversion_meta SET keywords = ? WHERE item_key = ? AND (keywords IS NULL OR keywords = '')",
                             (json.dumps(keywords), item_key),
+                        )
+                    if parent_changed:
+                        meta_conn.execute(
+                            "UPDATE conversion_meta SET parent_item_key = ?, parent_item_type = ? "
+                            "WHERE item_key = ?",
+                            (parent_key, p_type, item_key),
                         )
                     meta_conn.commit()
             except Exception as meta_exc:
@@ -536,6 +615,73 @@ def refresh_bundle_frontmatter(
     return {"total": total, "updated": updated, "skipped": skipped, "errored": errored}
 
 
+def _parent_drift_keys(
+    rows: list[sqlite3.Row],
+    parent_map: Mapping[str, tuple[str | None, str | None]] | None,
+    fts_path: Path,
+) -> set[str]:
+    """Return the bundle keys whose indexed parent linkage disagrees with Zotero.
+
+    Two narrow signals are combined (never a full pass), and both require a live
+    parent in ``parent_map``:
+
+    1. Live drift: the attachment's live parent (or live parent type) differs from
+       the linkage recorded in ``conversion_meta``.
+    2. Chunk-meta drift: any ``chunk_meta`` row for the bundle carries a
+       ``parent_item_key`` that differs from the live parent. This covers profiles
+       where a full sync already backfilled ``conversion_meta.parent_item_key``
+       while the chunk metadata (the active-scope join key) stayed stale.
+
+    Keys absent from ``parent_map`` (trashed attachment, trashed parent, dangling
+    parent, or a failed parent-map read) and live-standalone attachments
+    (``(None, None)``) produce no drift signal, so their bundles are never
+    dispatched and their stored linkage is never compared. Fail-open when the FTS
+    database is missing or unreadable.
+    """
+    if not parent_map:
+        return set()
+
+    drift: set[str] = set()
+    for r in rows:
+        item_key = r["item_key"]
+        live_parent, live_type = parent_map.get(item_key, (None, None))
+        if not live_parent:
+            continue
+        if live_parent != (r["parent_item_key"] or "") or (
+            live_type and live_type != (r["parent_item_type"] or "")
+        ):
+            drift.add(item_key)
+
+    chunk_parents: dict[str, set[str]] = {}
+    if not fts_path.exists():
+        logger.debug(
+            "FTS database missing at %s; skipping chunk_meta parent drift check.",
+            fts_path,
+        )
+    else:
+        try:
+            with _open_fts_db(fts_path) as conn:
+                for cm in conn.execute(
+                    "SELECT DISTINCT item_key, parent_item_key FROM chunk_meta"
+                ).fetchall():
+                    chunk_parents.setdefault(cm["item_key"], set()).add(
+                        cm["parent_item_key"] or ""
+                    )
+        except Exception as exc:
+            logger.warning("Failed to read chunk_meta parent linkage: %s", exc)
+            chunk_parents = {}
+
+    for r in rows:
+        item_key = r["item_key"]
+        live_parent = parent_map.get(item_key, (None, None))[0]
+        if not live_parent:
+            continue
+        if any(p != live_parent for p in chunk_parents.get(item_key, set())):
+            drift.add(item_key)
+
+    return drift
+
+
 def sync_stale_metadata(
     zotero_dir: Path,
     dry_run: bool = False,
@@ -545,7 +691,7 @@ def sync_stale_metadata(
 ) -> dict[str, int]:
     """Scan cached bundles and refresh any whose Zotero metadata diverged.
 
-    Combines two staleness signals:
+    Combines three staleness signals:
 
     1. Item timestamps: items whose ``clientDateModified``/``dateModified`` is newer
        than the bundle watermark (``COALESCE(updated_at, converted_at)``).
@@ -557,6 +703,12 @@ def sync_stale_metadata(
        pass (Zotero tombstones the collection in ``deletedCollections`` while leaving
        its ``collectionItems`` rows behind, and a purge removes the catalog row), as
        does a first sweep on a library that already has collections or tombstones.
+    3. Parent linkage drift: an attachment whose live Zotero parent (or live parent
+       type) differs from ``conversion_meta``, or any of whose ``chunk_meta`` rows
+       carries a ``parent_item_key`` that disagrees with the live parent, narrows the
+       dispatch to exactly those bundles. Standalone attachments, trashed attachments,
+       attachments with a trashed parent, and a failed parent-map read are never
+       dispatched by this signal.
 
     ``text/note`` and ``text/zotero-metadata`` bundles are excluded: the underlying
     writer skips them, so dispatching them would repeat on every sweep forever.
@@ -590,13 +742,15 @@ def sync_stale_metadata(
         }
         if "updated_at" in cols:
             rows = conn.execute(
-                "SELECT item_key, parent_item_key, COALESCE(updated_at, converted_at) AS converted_at "
+                "SELECT item_key, parent_item_key, parent_item_type, "
+                "COALESCE(updated_at, converted_at) AS converted_at "
                 "FROM conversion_meta "
                 "WHERE content_type NOT IN ('text/note', 'text/zotero-metadata')"
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT item_key, parent_item_key, converted_at FROM conversion_meta "
+                "SELECT item_key, parent_item_key, parent_item_type, converted_at "
+                "FROM conversion_meta "
                 "WHERE content_type NOT IN ('text/note', 'text/zotero-metadata')"
             ).fetchall()
 
@@ -650,9 +804,32 @@ def sync_stale_metadata(
 
         catalog_dirty = stored_catalog != current_catalog
 
+        # Fail-open parent linkage probe: on any error the sweep proceeds with the
+        # stored conversion_meta values and dispatches no parent-drift candidates.
+        parent_map: dict[str, tuple[str | None, str | None]] | None
+        try:
+            parent_map = db.get_attachment_parent_map()
+        except Exception as exc:
+            logger.warning(
+                "Failed to read attachment parent map; parent drift detection disabled: %s",
+                exc,
+            )
+            parent_map = None
+
         target_keys: list[str] | None = None
         if not full_pass:
-            stale_keys = set(db.get_stale_item_keys(converted_map, key_to_atts)) | catalog_keys
+            fts_path = store.fts_path if store is not None else get_fts_db_path(zotero_dir)
+            drift_keys = _parent_drift_keys(rows, parent_map, fts_path)
+            if drift_keys:
+                logger.info(
+                    "Parent linkage drift detected for %d bundle(s); adding them to the dispatch.",
+                    len(drift_keys),
+                )
+            stale_keys = (
+                set(db.get_stale_item_keys(converted_map, key_to_atts))
+                | catalog_keys
+                | drift_keys
+            )
             if not stale_keys:
                 if catalog_dirty and not dry_run:
                     _write_collection_snapshot(cache_dir, current_catalog)
@@ -671,6 +848,7 @@ def sync_stale_metadata(
             sanitize_images=sanitize_images,
             store=store,
             cache_dir=cache_dir,
+            parent_map=parent_map,
         )
 
         # Only advance the snapshot when nothing errored, so a partial pass retries.

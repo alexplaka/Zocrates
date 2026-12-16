@@ -1052,6 +1052,74 @@ class ZoteroDB:
             )
         return attachments
 
+    def get_attachment_parent_map(self) -> dict[str, tuple[str | None, str | None]]:
+        """Map every live attachment key to its live parent key and parent item type.
+
+        Three-state contract — callers must distinguish all three states:
+
+        - ``{attachment_key: (parent_key, parent_type)}``: the attachment is live and
+          parented to a live item (``parent_type`` is ``None`` when the schema has no
+          ``itemTypes`` table).
+        - ``{attachment_key: (None, None)}``: the attachment is live and genuinely
+          standalone (``itemAttachments.parentItemID IS NULL``).
+        - Absent from the mapping: unknown. Trashed attachments, attachments whose
+          parent is trashed, and attachments with a dangling ``parentItemID`` are
+          omitted, so callers must leave those bundles untouched rather than treating
+          them as standalone. An empty dict is returned when the schema has no
+          ``itemAttachments`` table.
+        """
+        with _open_db(self._sqlite_path) as conn:
+            if not self._table_exists(conn, "itemAttachments"):
+                return {}
+            has_deleted = self._table_exists(conn, "deletedItems")
+            has_types = self._table_exists(conn, "itemTypes")
+            att_del_clause = (
+                "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                if has_deleted
+                else ""
+            )
+            parent_del_clause = (
+                "AND (ia.parentItemID IS NULL OR ia.parentItemID NOT IN (SELECT itemID FROM deletedItems))"
+                if has_deleted
+                else ""
+            )
+            type_join = (
+                "LEFT JOIN itemTypes parentType ON parentItem.itemTypeID = parentType.itemTypeID"
+                if has_types
+                else ""
+            )
+            parent_type_col = (
+                "parentType.typeName AS parent_type" if has_types else "NULL AS parent_type"
+            )
+            sql = f"""
+                SELECT
+                    i.key AS attachment_key,
+                    ia.parentItemID AS parent_item_id,
+                    parentItem.key AS parent_key,
+                    {parent_type_col}
+                FROM items i
+                JOIN itemAttachments ia ON i.itemID = ia.itemID
+                LEFT JOIN items parentItem ON ia.parentItemID = parentItem.itemID
+                {type_join}
+                WHERE 1=1
+                  {att_del_clause}
+                  {parent_del_clause}
+            """
+            rows = conn.execute(sql).fetchall()
+
+        parent_map: dict[str, tuple[str | None, str | None]] = {}
+        for row in rows:
+            attachment_key = row["attachment_key"]
+            if not attachment_key:
+                continue
+            if row["parent_item_id"] is not None and not row["parent_key"]:
+                # Dangling parentItemID (parent row missing): linkage is unknown, omit.
+                continue
+            parent_key = row["parent_key"] or None
+            parent_type = row["parent_type"] if parent_key else None
+            parent_map[str(attachment_key)] = (parent_key, parent_type)
+        return parent_map
+
     def get_all_convertible_attachments(self) -> list[dict[str, Any]]:
         """Return all valid document attachments in the library in a single fast query."""
         sql = """
