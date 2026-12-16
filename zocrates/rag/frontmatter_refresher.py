@@ -440,6 +440,11 @@ def refresh_bundle_frontmatter(
                     )
 
             # 4. Chroma Chunk 0 Text & Title Propagation (Zero Re-Embedding)
+            # The stored document text is refreshed so any surfaced Chunk 0 shows current
+            # metadata, but the embedding is preserved: Chunk 0's FTS text was replaced
+            # in step 3 (so BM25 keyword search sees the new metadata) and re-embedding
+            # here would cost one embedding per updated bundle on every sweep. The
+            # Chunk 0 vector is only recomputed by conversion or explicit re-conversion.
             if store is not None:
                 try:
                     if is_fm_chunk:

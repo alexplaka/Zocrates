@@ -493,6 +493,7 @@ To ensure clean vector search retrieval and eliminate narrative fragmentation in
 * **`delete_cached(item_key)`**: Removes bundle folder (`shutil.rmtree`), deletes DB rows in `conversion_meta` and `conversion_failures`, and updates root `index.md`.
 * **Orphan Detection**: During `full_sync()`, compares cached keys against active Zotero keys. Any cached key absent from Zotero is removed from disk, metadata DB, and `VectorStore`.
 * **Metadata-Only Updates**: `VectorStore.update_metadata(item_key, metadata)` updates ChromaDB chunk metadata and FTS5 `chunk_meta` without re-embedding text chunks.
+* **Frontmatter Text Refresh Without Re-Embedding**: `VectorStore.update_chunk_text_preserve_vector(chunk_id, new_text)` replaces Chunk 0's stored document text while re-submitting its existing embedding, so a frontmatter refresh updates keyword search immediately without invoking the embedding model.
 * **`update_indexed_at(item_key)`**: Records the vector indexing completion timestamp in `conversion_meta.db`.
 
 ---
