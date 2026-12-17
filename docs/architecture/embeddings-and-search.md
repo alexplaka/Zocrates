@@ -194,6 +194,7 @@ Zocrates stores indices inside the user's Zotero Data Directory under `<zotero-d
     * `chunk_type`: Semantic chunk type (`"frontmatter"`, `"figure"`, `"table"`, `"equation"`, `"code"`, `"text"`).
     * `heading`: Heading hierarchy string (e.g. `Section 1 > Subsection A`).
     * `document_title`: Title of the paper or note.
+* **Frontmatter Chunk Vector Preservation**: When a frontmatter refresh rewrites Chunk 0, its text is replaced in `chunks_fts` (BM25 sees the new metadata immediately) and its Chroma `document` text is updated through `update_chunk_text_preserve_vector()`, which re-submits the existing vector instead of invoking the embedding function. Frontmatter retrieval therefore relies primarily on the keyword leg; the Chunk 0 embedding is recomputed only on conversion or explicit re-conversion. The same refresh backfills the chunk-level `parent_item_key` metadata across every chunk of the bundle — Chroma via `update_metadata()` (written only when the bundle has a live authoritative parent) and SQLite `chunk_meta` — without re-embedding. Retrieval scope filters join on that key (`item_key IN (...) OR parent_item_key IN (...)`), so a bundle whose parent was linked after conversion becomes visible to parent-scoped queries once backfilled.
 
 ### 6.2. SQLite FTS5 Keyword Database (`fts_index.db`)
 

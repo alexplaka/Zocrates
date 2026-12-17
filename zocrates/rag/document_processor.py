@@ -45,6 +45,7 @@ from zocrates.rag.bundle_catalog import (
     regenerate_item_relations_md,
     strip_existing_frontmatter,
 )
+from zocrates.rag.sqlite_conn import AutoClosingConnection
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,11 @@ CREATE TABLE IF NOT EXISTS item_relations (
 );
 CREATE INDEX IF NOT EXISTS idx_relations_source_score ON item_relations (source_key, score DESC);
 CREATE INDEX IF NOT EXISTS idx_relations_target ON item_relations (target_key);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    key    TEXT PRIMARY KEY,
+    value  TEXT NOT NULL
+);
 """
 
 
@@ -147,11 +153,12 @@ def _open_meta_db(cache_dir: Path) -> sqlite3.Connection:
 
     Returns:
         An open ``sqlite3.Connection`` with ``row_factory`` set to
-        ``sqlite3.Row``.
+        ``sqlite3.Row``. The connection also closes its handle on context exit
+        (``AutoClosingConnection``).
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     meta_path = cache_dir / "conversion_meta.db"
-    conn = sqlite3.connect(str(meta_path), timeout=5.0)
+    conn = sqlite3.connect(str(meta_path), timeout=5.0, factory=AutoClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 5000;")
 

@@ -582,3 +582,84 @@ def test_resolve_active_item_entry_graceful_error_handling():
     assert entry3["item_key"] == "KEYA"
     assert entry3["title"] == "Paper A"
     assert "children" not in entry3 or entry3["children"] == []
+
+
+def test_get_item_keys_in_collection_excludes_trashed_collections(tmp_path):
+    """Trashed collections contribute neither themselves nor their items.
+
+    Zotero tombstones a deleted collection in ``deletedCollections`` while leaving its
+    ``collections``/``collectionItems`` rows intact, so collection-scoped retrieval must
+    filter tombstones out — including when walking subcollections recursively.
+    """
+    import sqlite3
+
+    db_path = tmp_path / "zotero.sqlite"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE items (
+            itemID INTEGER PRIMARY KEY,
+            key TEXT NOT NULL,
+            itemTypeID INTEGER DEFAULT 1
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE collections (
+            collectionID INTEGER PRIMARY KEY,
+            collectionName TEXT NOT NULL,
+            key TEXT NOT NULL,
+            parentCollectionID INTEGER
+        )
+        """
+    )
+    conn.execute("CREATE TABLE collectionItems (collectionID INTEGER, itemID INTEGER)")
+    conn.execute("CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY)")
+    conn.execute("CREATE TABLE deletedCollections (collectionID INTEGER PRIMARY KEY)")
+
+    # Parent P (live) with two subcollections: LIVE_CHILD and GONE_CHILD (trashed).
+    conn.execute("INSERT INTO collections VALUES (1, 'Parent', 'COL_PARENT', NULL)")
+    conn.execute("INSERT INTO collections VALUES (2, 'Live Child', 'COL_LIVE', 1)")
+    conn.execute("INSERT INTO collections VALUES (3, 'Gone Child', 'COL_GONE', 1)")
+    conn.execute("INSERT INTO deletedCollections VALUES (3)")
+
+    # Trashed parent with a still-live subcollection: the subtree is not walked, but
+    # the live subcollection stays reachable when resolved directly.
+    conn.execute("INSERT INTO collections VALUES (4, 'Trashed Parent', 'COL_TP', NULL)")
+    conn.execute("INSERT INTO collections VALUES (5, 'Live Orphan', 'COL_ORPHAN', 4)")
+    conn.execute("INSERT INTO deletedCollections VALUES (4)")
+
+    conn.execute("INSERT INTO items VALUES (10, 'KEY_PARENT', 1)")
+    conn.execute("INSERT INTO items VALUES (20, 'KEY_LIVE_CHILD', 1)")
+    conn.execute("INSERT INTO items VALUES (30, 'KEY_GONE_CHILD', 1)")
+    conn.execute("INSERT INTO items VALUES (40, 'KEY_ORPHAN', 1)")
+    conn.execute("INSERT INTO collectionItems VALUES (1, 10)")
+    conn.execute("INSERT INTO collectionItems VALUES (2, 20)")
+    conn.execute("INSERT INTO collectionItems VALUES (3, 30)")
+    conn.execute("INSERT INTO collectionItems VALUES (5, 40)")
+    conn.commit()
+    conn.close()
+
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir()
+    zdb = ZoteroDB(sqlite_path=str(db_path), storage_dir=str(storage_dir))
+
+    # Recursive expansion skips the trashed subcollection's items.
+    assert sorted(zdb.get_item_keys_in_collection("Parent", recursive=True)) == [
+        "KEY_LIVE_CHILD",
+        "KEY_PARENT",
+    ]
+    # Flat expansion returns only the parent's own members.
+    assert zdb.get_item_keys_in_collection("Parent", recursive=False) == ["KEY_PARENT"]
+    # A trashed collection resolves to nothing, by name or by key, on both branches.
+    assert zdb.get_item_keys_in_collection("Gone Child") == []
+    assert zdb.get_item_keys_in_collection("COL_GONE") == []
+    assert zdb.get_item_keys_in_collection("Gone Child", recursive=False) == []
+    assert zdb.get_item_keys_in_collection("COL_GONE", recursive=False) == []
+
+    # A trashed parent contributes nothing, but a surviving live child collection is
+    # still reachable when addressed directly (the chosen recursion semantics).
+    assert zdb.get_item_keys_in_collection("Trashed Parent") == []
+    assert zdb.get_item_keys_in_collection("COL_TP", recursive=False) == []
+    assert zdb.get_item_keys_in_collection("Live Orphan") == ["KEY_ORPHAN"]

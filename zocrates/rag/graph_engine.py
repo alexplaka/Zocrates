@@ -194,12 +194,19 @@ def upsert_edge(
             match_evidence = excluded.match_evidence,
             updated_at = excluded.updated_at;
     """
-    with conn:
+    # Explicit commit/rollback instead of ``with conn:``: the connection is
+    # caller-owned (an ``AutoClosingConnection`` closes its handle on context
+    # exit, so a ``with conn:`` block here would close the caller's handle).
+    try:
         for src, dst in pairs:
             conn.execute(
                 sql,
                 (src, dst, canonical_score, relation_type, match_evidence, updated_at),
             )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def sync_manual_relations(

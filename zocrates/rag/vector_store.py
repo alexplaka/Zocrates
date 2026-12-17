@@ -29,6 +29,7 @@ import chromadb
 from chromadb import Collection
 
 from zocrates.rag.chunker import ChunkResult
+from zocrates.rag.sqlite_conn import AutoClosingConnection
 from zocrates.config import (
     RETRIEVAL_FINAL_K,
     RETRIEVAL_TOP_K,
@@ -124,9 +125,10 @@ def _open_fts_db(path: Path) -> sqlite3.Connection:
 
     Returns:
         An open ``sqlite3.Connection`` with ``row_factory`` set to
-        ``sqlite3.Row``.
+        ``sqlite3.Row``. The connection also closes its handle on context exit
+        (``AutoClosingConnection``).
     """
-    conn = sqlite3.connect(str(path), timeout=5.0)
+    conn = sqlite3.connect(str(path), timeout=5.0, factory=AutoClosingConnection)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA busy_timeout = 5000;")

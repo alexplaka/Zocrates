@@ -544,6 +544,90 @@ def test_sync_stale_metadata_sweep(tmp_path: Path):
     assert res_second == {"total": 2, "updated": 0, "skipped": 2, "errored": 0}
 
 
+def test_refresh_stamps_sweep_start_time(tmp_path: Path, monkeypatch):
+    """Verify updated_at is stamped from the sweep start time, exactly once per sweep.
+
+    The watermark must be captured before any Zotero row is read so that an item
+    edited during the sweep still compares newer than the watermark on the next
+    sweep instead of being masked by a later per-item timestamp.
+    """
+    import zocrates.rag.frontmatter_refresher as frontmatter_refresher_module
+
+    real_datetime = datetime
+
+    class FakeDateTime:
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            return real_datetime(2026, 1, 1, 12, 0, cls.calls - 1, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(frontmatter_refresher_module, "datetime", FakeDateTime)
+
+    zotero_dir = tmp_path / "zotero"
+    zotero_dir.mkdir()
+    sqlite_path = zotero_dir / "zotero.sqlite"
+    storage_dir = zotero_dir / "storage"
+    storage_dir.mkdir()
+    _init_mock_zotero_db(sqlite_path)
+
+    # Item edited after conversion -> stale.
+    _add_zotero_article(
+        sqlite_path,
+        item_id=1,
+        item_key="PARENT_TSW",
+        title="Sweep Start Title",
+        creators=[("Alice", "Smith")],
+        client_date_modified="2026-08-22 15:00:00",
+    )
+
+    cache_dir = zotero_dir / "zocrates-data" / "corpus"
+    bundle_dir = cache_dir / "ATT_TSW"
+    bundle_dir.mkdir(parents=True)
+    doc_content = (
+        f"---\n"
+        f"type: journalArticle\n"
+        f"okf_version: '0.2'\n"
+        f"item_key: ATT_TSW\n"
+        f"parent_item_key: PARENT_TSW\n"
+        f"title: Old Sweep Start Title\n"
+        f"member_of_collections: []\n"
+        f"source:\n"
+        f"  path: ../../../storage/ATT_TSW/doc.pdf\n"
+        f"  hash: hash1\n"
+        f"  content_type: application/pdf\n"
+        f"provenance:\n"
+        f"  converter_id: markitdown\n"
+        f"  converter_version: '1.0'\n"
+        f"  converted_at: '2026-08-18T10:00:00+00:00'\n"
+        f"---\n\nBody text.\n"
+    )
+    (bundle_dir / "document.md").write_text(doc_content, encoding="utf-8")
+
+    with _open_meta_db(cache_dir) as meta_conn:
+        meta_conn.execute(
+            "INSERT INTO conversion_meta (item_key, converter_id, converter_version, source_path, "
+            "content_type, parent_item_type, converted_at, source_hash, char_count, parent_item_key, title) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("ATT_TSW", "markitdown", "1.0", "storage/ATT_TSW/doc.pdf", "application/pdf", "journalArticle",
+             "2026-08-18T10:00:00+00:00", "hash1", 50, "PARENT_TSW", "Old Sweep Start Title"),
+        )
+        meta_conn.commit()
+
+    result = refresh_bundle_frontmatter(zotero_dir=zotero_dir, target_keys=["ATT_TSW"])
+    assert result == {"total": 1, "updated": 1, "skipped": 0, "errored": 0}
+
+    # The stamped watermark is the sweep start time (first fake timestamp), and the
+    # clock was read exactly once for the whole sweep.
+    with _open_meta_db(cache_dir) as meta_conn:
+        row = meta_conn.execute(
+            "SELECT updated_at FROM conversion_meta WHERE item_key = 'ATT_TSW'"
+        ).fetchone()
+    assert row["updated_at"] == "2026-01-01T12:00:00+00:00"
+    assert FakeDateTime.calls == 1
+
+
 # ---------------------------------------------------------------------------
 # 4. Real-World Document Fixture Tests (Permanent Fixtures Treated as Read-Only)
 # ---------------------------------------------------------------------------

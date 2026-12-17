@@ -505,6 +505,33 @@ class ZoteroDB:
         self._table_exists_cache[table_name] = exists
         return exists
 
+    def _live_collections_clause(
+        self, conn: sqlite3.Connection, alias: str = "col"
+    ) -> str:
+        """Return a SQL fragment excluding trashed collections from a ``collections`` alias.
+
+        Zotero never removes a deleted collection's row: it writes a tombstone into
+        ``deletedCollections`` and leaves the ``collections`` and ``collectionItems``
+        rows intact. Every collection read must therefore filter tombstones out, or a
+        deleted collection would still contribute memberships and items.
+
+        Args:
+            conn: Open SQLite connection used for the schema probe.
+            alias: SQL alias of the ``collections`` table in the calling query. Must
+                be a literal identifier written in this module, never user-supplied
+                input.
+
+        Returns:
+            ``AND <alias>.collectionID NOT IN (...)`` when the schema tracks tombstones,
+            otherwise an empty string (older schemas without ``deletedCollections``).
+        """
+        if not self._table_exists(conn, "deletedCollections"):
+            return ""
+        return (
+            f"AND {alias}.collectionID NOT IN "
+            "(SELECT collectionID FROM deletedCollections)"
+        )
+
     # ---- items -------------------------------------------------------------
 
     def get_all_items(self) -> list[ZoteroItem]:
@@ -781,6 +808,85 @@ class ZoteroDB:
 
         return sorted(stale_item_keys)
 
+    def get_collection_catalog(self) -> dict[str, str]:
+        """Return the library's collection catalog as ``{collection_key: name}``.
+
+        Zotero records a collection rename only on the ``collections`` row, so this
+        catalog is the signal used to detect bundles whose ``member_of_collections``
+        frontmatter may be stale. Trashed collections are excluded: Zotero keeps the
+        ``collections`` row and only writes a tombstone into ``deletedCollections``,
+        so an unfiltered read would keep reporting a deleted collection forever.
+        Returns an empty dict when the schema has no ``collections`` table.
+        """
+        with _open_db(self._sqlite_path) as conn:
+            if not self._table_exists(conn, "collections"):
+                return {}
+            rows = conn.execute(
+                "SELECT col.key, col.collectionName FROM collections col "
+                f"WHERE 1=1 {self._live_collections_clause(conn)}"
+            ).fetchall()
+
+        catalog: dict[str, str] = {}
+        for row in rows:
+            col_key = row["key"]
+            if not col_key:
+                continue
+            catalog[str(col_key)] = str(row["collectionName"] or "")
+        return catalog
+
+    def has_deleted_collections(self) -> bool:
+        """Return True when the library holds at least one trashed collection tombstone."""
+        with _open_db(self._sqlite_path) as conn:
+            if not self._table_exists(conn, "deletedCollections"):
+                return False
+            return conn.execute("SELECT 1 FROM deletedCollections LIMIT 1").fetchone() is not None
+
+    def get_member_item_keys(self, collection_keys: list[str]) -> set[str]:
+        """Return keys of items that are members of any of the given collections.
+
+        Batched counterpart of ``get_item_keys_in_collection`` (which resolves a single
+        collection by name or key and walks subcollections). Used to narrow a staleness
+        sweep to the members of collections that changed in the catalog snapshot.
+
+        Args:
+            collection_keys: Zotero collection keys to resolve.
+
+        Returns:
+            Set of member item keys, excluding trashed collections and trashed items.
+        """
+        unique = [k for k in dict.fromkeys(collection_keys) if k]
+        if not unique:
+            return set()
+
+        member_keys: set[str] = set()
+        with _open_db(self._sqlite_path) as conn:
+            if not (
+                self._table_exists(conn, "collectionItems")
+                and self._table_exists(conn, "collections")
+            ):
+                return set()
+            del_clause = (
+                "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                if self._table_exists(conn, "deletedItems")
+                else ""
+            )
+            for i in range(0, len(unique), _SQL_BATCH_SIZE):
+                batch = unique[i : i + _SQL_BATCH_SIZE]
+                placeholders = ",".join("?" for _ in batch)
+                sql = f"""
+                    SELECT DISTINCT i.key AS key
+                    FROM collectionItems ci
+                    JOIN collections col ON ci.collectionID = col.collectionID
+                    JOIN items i ON ci.itemID = i.itemID
+                    WHERE col.key IN ({placeholders})
+                      {del_clause}
+                      {self._live_collections_clause(conn)}
+                """
+                for row in conn.execute(sql, batch).fetchall():
+                    if row["key"]:
+                        member_keys.add(row["key"])
+        return member_keys
+
     # ---- attachments -------------------------------------------------------
 
     def get_attachments(
@@ -945,6 +1051,74 @@ class ZoteroDB:
                 )
             )
         return attachments
+
+    def get_attachment_parent_map(self) -> dict[str, tuple[str | None, str | None]]:
+        """Map every live attachment key to its live parent key and parent item type.
+
+        Three-state contract — callers must distinguish all three states:
+
+        - ``{attachment_key: (parent_key, parent_type)}``: the attachment is live and
+          parented to a live item (``parent_type`` is ``None`` when the schema has no
+          ``itemTypes`` table).
+        - ``{attachment_key: (None, None)}``: the attachment is live and genuinely
+          standalone (``itemAttachments.parentItemID IS NULL``).
+        - Absent from the mapping: unknown. Trashed attachments, attachments whose
+          parent is trashed, and attachments with a dangling ``parentItemID`` are
+          omitted, so callers must leave those bundles untouched rather than treating
+          them as standalone. An empty dict is returned when the schema has no
+          ``itemAttachments`` table.
+        """
+        with _open_db(self._sqlite_path) as conn:
+            if not self._table_exists(conn, "itemAttachments"):
+                return {}
+            has_deleted = self._table_exists(conn, "deletedItems")
+            has_types = self._table_exists(conn, "itemTypes")
+            att_del_clause = (
+                "AND i.itemID NOT IN (SELECT itemID FROM deletedItems)"
+                if has_deleted
+                else ""
+            )
+            parent_del_clause = (
+                "AND (ia.parentItemID IS NULL OR ia.parentItemID NOT IN (SELECT itemID FROM deletedItems))"
+                if has_deleted
+                else ""
+            )
+            type_join = (
+                "LEFT JOIN itemTypes parentType ON parentItem.itemTypeID = parentType.itemTypeID"
+                if has_types
+                else ""
+            )
+            parent_type_col = (
+                "parentType.typeName AS parent_type" if has_types else "NULL AS parent_type"
+            )
+            sql = f"""
+                SELECT
+                    i.key AS attachment_key,
+                    ia.parentItemID AS parent_item_id,
+                    parentItem.key AS parent_key,
+                    {parent_type_col}
+                FROM items i
+                JOIN itemAttachments ia ON i.itemID = ia.itemID
+                LEFT JOIN items parentItem ON ia.parentItemID = parentItem.itemID
+                {type_join}
+                WHERE 1=1
+                  {att_del_clause}
+                  {parent_del_clause}
+            """
+            rows = conn.execute(sql).fetchall()
+
+        parent_map: dict[str, tuple[str | None, str | None]] = {}
+        for row in rows:
+            attachment_key = row["attachment_key"]
+            if not attachment_key:
+                continue
+            if row["parent_item_id"] is not None and not row["parent_key"]:
+                # Dangling parentItemID (parent row missing): linkage is unknown, omit.
+                continue
+            parent_key = row["parent_key"] or None
+            parent_type = row["parent_type"] if parent_key else None
+            parent_map[str(attachment_key)] = (parent_key, parent_type)
+        return parent_map
 
     def get_all_convertible_attachments(self) -> list[dict[str, Any]]:
         """Return all valid document attachments in the library in a single fast query."""
@@ -1586,11 +1760,12 @@ class ZoteroDB:
         Returns:
             List of ZoteroCollection objects containing name and key.
         """
-        sql = """
+        sql = f"""
             SELECT col.collectionName, col.key
             FROM collectionItems ci
             JOIN collections col ON ci.collectionID = col.collectionID
             WHERE ci.itemID = ?
+              {self._live_collections_clause(conn)}
         """
         rows = conn.execute(sql, (item_id,)).fetchall()
         result: list[ZoteroCollection] = []
@@ -1762,6 +1937,7 @@ class ZoteroDB:
                     FROM collectionItems ci
                     JOIN collections col ON ci.collectionID = col.collectionID
                     WHERE ci.itemID IN ({placeholders})
+                      {self._live_collections_clause(conn)}
                     ORDER BY ci.itemID, ci.rowid
                 """
                 collections_by_item: dict[int, list[ZoteroCollection]] = defaultdict(list)
@@ -2006,13 +2182,15 @@ class ZoteroDB:
             if recursive and has_parent_col:
                 sql = f"""
                     WITH RECURSIVE subcols(collectionID) AS (
-                        SELECT collectionID
-                        FROM collections
-                        WHERE collectionName = ? OR key = ?
+                        SELECT col.collectionID
+                        FROM collections col
+                        WHERE (col.collectionName = ? OR col.key = ?)
+                          {self._live_collections_clause(conn)}
                         UNION
                         SELECT c.collectionID
                         FROM collections c
                         JOIN subcols s ON c.parentCollectionID = s.collectionID
+                        WHERE 1=1 {self._live_collections_clause(conn, "c")}
                     )
                     SELECT DISTINCT i.key
                     FROM items i
@@ -2028,6 +2206,7 @@ class ZoteroDB:
                     JOIN collections col ON ci.collectionID = col.collectionID
                     WHERE (col.collectionName = ? OR col.key = ?)
                       {del_clause}
+                      {self._live_collections_clause(conn)}
                 """
             rows = conn.execute(sql, (collection_name, collection_name)).fetchall()
             return [row["key"] for row in rows]
