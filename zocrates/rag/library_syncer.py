@@ -119,6 +119,17 @@ class LibrarySyncer:
             cache_dir=md_cache,
         )
 
+        # Writer 5 counterpart of the frontmatter sweep: refresh note bundles whose
+        # content, parent, or title drifted, so note edits settle on restart too.
+        try:
+            notes_res = self.refresh_note_bundles()
+        except Exception as exc:
+            logger.warning("Note bundle sweep failed: %s", exc)
+            notes_res = {"refreshed": 0, "skipped": 0, "errored": 0}
+        res["notes_refreshed"] = notes_res["refreshed"]
+        res["notes_skipped"] = notes_res["skipped"]
+        res["notes_errored"] = notes_res["errored"]
+
         # Sync-time janitor: purge headless or deleted items on backend startup
         try:
             all_known = (
@@ -142,6 +153,79 @@ class LibrarySyncer:
             logger.warning("Error checking orphans during staleness sync: %s", exc)
 
         return res
+
+    def refresh_note_bundles(self) -> dict[str, int]:
+        """Re-materialize note bundles whose Zotero content, parent, or title drifted.
+
+        Cheap by design: one batched ``conversion_meta`` read for all note rows, one
+        SHA-256 per note, and a rebuild only for the notes that actually differ. Never
+        touches the vector index (that is the ingest paths' job).
+
+        Notes whose parent item is trashed are skipped: ``get_all_notes()`` only filters
+        the note's own ``deletedItems`` row, and the orphan janitor purges parent-deleted
+        notes in the same sweep, so materializing them would repeat on every sweep.
+
+        Returns:
+            ``{"refreshed": n, "skipped": n, "errored": n}``.
+        """
+        from zocrates.rag.document_processor import (
+            note_bundle_is_current,
+            note_html_hash,
+        )
+
+        counts = {"refreshed": 0, "skipped": 0, "errored": 0}
+        if not self.db:
+            return counts
+        try:
+            notes = self.db.get_all_notes()
+        except Exception as exc:
+            logger.warning("Note bundle sweep skipped (Zotero read failed): %s", exc)
+            return counts
+        if not notes:
+            return counts
+
+        parent_keys = list({n.parent_item_key for n in notes if n.parent_item_key})
+        if parent_keys:
+            try:
+                active_parents = self.db.get_active_item_keys(parent_keys)
+            except Exception as exc:
+                logger.warning(
+                    "Note bundle sweep parent check failed (keeping all notes): %s", exc
+                )
+                active_parents = set(parent_keys)
+            notes = [
+                n
+                for n in notes
+                if not n.parent_item_key or n.parent_item_key in active_parents
+            ]
+            if not notes:
+                return counts
+
+        meta_by_key = self.processor.get_note_metadata_map()
+        cache_dir = self.processor._cache_dir
+
+        for note in notes:
+            try:
+                title = (note.title or "Note").strip()
+                if (
+                    (cache_dir / note.note_key / "document.md").exists()
+                    and note_bundle_is_current(
+                        meta_by_key.get(note.note_key),
+                        source_hash=note_html_hash(note.note_html),
+                        title=title,
+                        parent_item_key=note.parent_item_key,
+                    )
+                ):
+                    counts["skipped"] += 1
+                    continue
+                materialize_note_bundle(note, self)
+                counts["refreshed"] += 1
+            except Exception as exc:
+                logger.warning(
+                    "Note bundle refresh failed for %s: %s", note.note_key, exc
+                )
+                counts["errored"] += 1
+        return counts
 
     async def full_sync(
         self,
