@@ -749,18 +749,17 @@ class LibrarySyncer:
         # 2. Ingest each attached child note under its own note_key
         notes_processed = False
         for n in child_notes:
-            # Materialize the OKF bundle first (idempotent, non-LLM, <5ms)
-            # so notes are accessible via get_document_toc/read_document.
-            bundle_dir = self.processor._cache_dir / n.note_key
-            if force or not (bundle_dir / "document.md").exists():
-                try:
-                    materialize_note_bundle(n, self)
-                except Exception as exc:
-                    logger.warning(
-                        "Note bundle materialization failed for %s: %s",
-                        n.note_key,
-                        exc,
-                    )
+            # Materialize the OKF bundle (idempotent; the SHA-256/parent/title fast
+            # path inside materialize_note_bundle returns immediately when unchanged)
+            # so note edits and re-parenting land in the bundle on every sync.
+            try:
+                materialize_note_bundle(n, self)
+            except Exception as exc:
+                logger.warning(
+                    "Note bundle materialization failed for %s: %s",
+                    n.note_key,
+                    exc,
+                )
 
             if not force and self.store.is_ingested(n.note_key):
                 continue
@@ -812,18 +811,17 @@ class LibrarySyncer:
         self, note: ZoteroNote, force: bool = False
     ) -> str:
         """Convert and index a standalone Zotero note."""
-        # Materialize the OKF bundle first (idempotent, non-LLM, <5ms)
-        # so standalone notes are accessible via get_document_toc/read_document.
-        bundle_dir = self.processor._cache_dir / note.note_key
-        if force or not (bundle_dir / "document.md").exists():
-            try:
-                materialize_note_bundle(note, self)
-            except Exception as exc:
-                logger.warning(
-                    "Note bundle materialization failed for %s: %s",
-                    note.note_key,
-                    exc,
-                )
+        # Materialize the OKF bundle (idempotent; the SHA-256/parent/title fast
+        # path inside materialize_note_bundle returns immediately when unchanged)
+        # so note edits and re-parenting land in the bundle on every sync.
+        try:
+            materialize_note_bundle(note, self)
+        except Exception as exc:
+            logger.warning(
+                "Note bundle materialization failed for %s: %s",
+                note.note_key,
+                exc,
+            )
 
         if not force and self.store.is_ingested(note.note_key):
             return "skipped"

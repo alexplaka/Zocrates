@@ -1773,6 +1773,33 @@ def convert_note_html_to_markdown(html_content: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", clean_text)
 
 
+def note_html_hash(note_html: str) -> str:
+    """Return the SHA-256 hex digest of a note's raw Zotero HTML."""
+    return hashlib.sha256(note_html.encode("utf-8")).hexdigest()
+
+
+def note_bundle_is_current(
+    existing_meta: dict | None,
+    *,
+    source_hash: str,
+    title: str,
+    parent_item_key: str | None,
+) -> bool:
+    """Return True when the cached note bundle already reflects the live note state.
+
+    Content, parent linkage, and title are all part of the bundle contract, so any
+    of the three drifting means the bundle must be rebuilt. ``None`` and ``""`` are
+    treated as the same "no parent" value.
+    """
+    if not existing_meta:
+        return False
+    return (
+        existing_meta.get("source_hash") == source_hash
+        and (existing_meta.get("parent_item_key") or None) == (parent_item_key or None)
+        and (existing_meta.get("title") or "").strip() == title
+    )
+
+
 def materialize_note_bundle(
     note: Any,
     syncer: Any,
@@ -1782,7 +1809,8 @@ def materialize_note_bundle(
 
     The bundle is placed at ``<cache_dir>/<note.note_key>/`` and contains
     ``document.md``, ``toc.json``, and ``toc.md``.  Staleness is detected via
-    a SHA-256 hash of the raw HTML stored in ``conversion_meta.db``.
+    the ``(source_hash, parent_item_key, title)`` tuple stored in
+    ``conversion_meta.db`` (see ``note_bundle_is_current``).
 
     Summary policy: **never calls an LLM**.
     - Notes < 100 plain-text words → no abstract.
@@ -1803,22 +1831,27 @@ def materialize_note_bundle(
     """
     effective_cache_dir: Path = cache_dir if cache_dir is not None else syncer.processor._cache_dir
     note_dir = effective_cache_dir / note.note_key
-    current_hash = hashlib.sha256(note.note_html.encode("utf-8")).hexdigest()
+    title = (note.title or "Note").strip()
+    parent_key_stored = note.parent_item_key or None
+    current_hash = note_html_hash(note.note_html)
 
-    # Fast path: bundle exists and HTML hasn't changed (checked outside lock).
-    if note_dir.exists() and (note_dir / "document.md").exists():
-        existing_meta = syncer.processor.get_metadata(note.note_key)
-        if existing_meta and existing_meta.get("source_hash") == current_hash:
-            return note_dir, note.note_key
+    def _is_current() -> bool:
+        return note_bundle_is_current(
+            syncer.processor.get_metadata(note.note_key),
+            source_hash=current_hash,
+            title=title,
+            parent_item_key=parent_key_stored,
+        )
+
+    # Fast path: bundle exists and content/parent/title are unchanged (outside lock).
+    if note_dir.exists() and (note_dir / "document.md").exists() and _is_current():
+        return note_dir, note.note_key
 
     with _note_bundle_lock:
         # Re-check inside lock (double-checked locking pattern).
-        if note_dir.exists() and (note_dir / "document.md").exists():
-            existing_meta = syncer.processor.get_metadata(note.note_key)
-            if existing_meta and existing_meta.get("source_hash") == current_hash:
-                return note_dir, note.note_key
+        if note_dir.exists() and (note_dir / "document.md").exists() and _is_current():
+            return note_dir, note.note_key
 
-        title = (note.title or "Note").strip()
         markdown = convert_note_html_to_markdown(note.note_html)
 
         # Plain-text word count (strip all HTML tags for accurate count).

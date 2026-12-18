@@ -1730,7 +1730,11 @@ def test_materialize_note_bundle_fast_path_unchanged(tmp_path: Path):
 
     mock_processor = MagicMock()
     mock_processor._cache_dir = cache_dir
-    mock_processor.get_metadata.return_value = {"source_hash": expected_hash}
+    mock_processor.get_metadata.return_value = {
+        "source_hash": expected_hash,
+        "title": "Fast Path Test",
+        "parent_item_key": None,
+    }
 
     mock_syncer = MagicMock()
     mock_syncer.processor = mock_processor
@@ -1847,8 +1851,8 @@ async def test_ingest_item_materializes_child_note_bundle(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_ingest_item_skips_materialization_when_bundle_exists(tmp_path: Path):
-    """_ingest_item does not re-materialize an existing non-stale note bundle."""
+async def test_ingest_item_materializes_note_even_when_bundle_exists(tmp_path: Path):
+    """_ingest_item calls materialize_note_bundle even when document.md exists (idempotency delegated)."""
     from zocrates.rag.zotero_db import ZoteroNote
 
     cache_dir = tmp_path / "corpus"
@@ -1877,7 +1881,7 @@ async def test_ingest_item_skips_materialization_when_bundle_exists(tmp_path: Pa
         result = await syncer._ingest_item(10, "PARENT10", "Paper Title")
 
     assert result == "processed"
-    mock_materialize.assert_not_called()
+    mock_materialize.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1947,8 +1951,8 @@ async def test_ingest_standalone_note_materializes_bundle(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_ingest_standalone_note_skips_materialization_when_bundle_exists(tmp_path: Path):
-    """_ingest_standalone_note skips materialization for an existing bundle (non-force)."""
+async def test_ingest_standalone_note_materializes_even_when_bundle_exists(tmp_path: Path):
+    """_ingest_standalone_note calls materialize_note_bundle even when document.md exists (idempotency delegated)."""
     from zocrates.rag.zotero_db import ZoteroNote
 
     cache_dir = tmp_path / "corpus"
@@ -1975,7 +1979,7 @@ async def test_ingest_standalone_note_skips_materialization_when_bundle_exists(t
         result = await syncer._ingest_standalone_note(note)
 
     assert result == "processed"
-    mock_materialize.assert_not_called()
+    mock_materialize.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
