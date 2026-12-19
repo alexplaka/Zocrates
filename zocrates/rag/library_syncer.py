@@ -7,13 +7,19 @@ ZoteroDB → DocumentProcessor → Chunker → VectorStore
 
 import asyncio
 import gc
+import hashlib
 import logging
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from zocrates.rag.chunker import chunk_markdown
+from zocrates.rag.chunker import (
+    ChunkSpanError,
+    chunk_markdown,
+    chunk_note_bundle_document,
+)
 from zocrates.config import (
     CHUNK_MAX_CHARS,
     CHUNK_OVERLAP_CHARS,
@@ -27,18 +33,248 @@ from zocrates.config import (
 )
 from zocrates.rag.document_processor import (
     DocumentProcessor,
-    convert_note_html_to_markdown,
+    compose_note_bundle_document,
     materialize_note_bundle,
+    note_bundle_has_indexable_content,
 )
 from zocrates.rag.embeddings import get_embedder
-from zocrates.rag.vector_store import VectorStore
+from zocrates.rag.vector_store import NOTE_INDEX_SCHEMA_VERSION, VectorStore
 from zocrates.rag.zotero_db import ZoteroAttachment, ZoteroDB, ZoteroNote
 
 logger = logging.getLogger(__name__)
 
+# Process-local per-note reentrant locks keyed by (resolved Zotero data dir, note key).
+# Serializes sweep/direct note index writes with purge_item for the same note.
+_NOTE_LOCKS_GUARD = threading.Lock()
+_NOTE_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+
+
+def _resolve_lock_data_dir(zotero_data_dir: Any) -> str:
+    """Resolve the Zotero data directory to a stable lock-registry key string."""
+    if not zotero_data_dir:
+        return ""
+    try:
+        return str(Path(zotero_data_dir).expanduser().resolve())
+    except OSError:
+        return str(zotero_data_dir)
+
+
+def _get_note_lock(zotero_data_dir: Any, item_key: str) -> threading.RLock:
+    """Return the process-wide reentrant lock for a note under a data dir."""
+    key = (_resolve_lock_data_dir(zotero_data_dir), item_key)
+    with _NOTE_LOCKS_GUARD:
+        lock = _NOTE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _NOTE_LOCKS[key] = lock
+        return lock
+
+
+_REQUIRED_NOTE_CHROMA_FIELDS = (
+    "item_key",
+    "parent_item_key",
+    "item_id",
+    "chunk_index",
+    "chunk_type",
+    "heading",
+    "document_title",
+    "chunk_id",
+    "line_start",
+    "line_end",
+    "content_type",
+    "is_note",
+    "source_hash",
+    "is_standalone",
+    "note_index_version",
+)
+
+
+def _normalize_parent_for_compare(row: dict[str, Any]) -> dict[str, Any]:
+    """Copy a metadata/row dict normalizing only ``parent_item_key`` None to empty."""
+    normalized = dict(row)
+    if "parent_item_key" in normalized and normalized["parent_item_key"] is None:
+        normalized["parent_item_key"] = ""
+    return normalized
+
+
+def _strict_values_equal(left: Any, right: Any) -> bool:
+    """Compare values requiring exact Python types and values recursively.
+
+    Plain ``==`` treats ``True == 1``, ``False == 0``, and ``1 == 1.0`` as
+    equal, which would let corrupt wrong-typed snapshot metadata skip rebuilds.
+    """
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        if len(left) != len(right):
+            return False
+        if not all(
+            any(type(actual_key) is type(key) and actual_key == key for actual_key in right)
+            for key in left
+        ):
+            return False
+        for key, left_value in left.items():
+            matching_key = next(
+                actual_key
+                for actual_key in right
+                if type(actual_key) is type(key) and actual_key == key
+            )
+            if not _strict_values_equal(left_value, right[matching_key]):
+                return False
+        return True
+    if isinstance(left, (list, tuple)):
+        if len(left) != len(right):
+            return False
+        return all(
+            _strict_values_equal(left_item, right_item)
+            for left_item, right_item in zip(left, right, strict=True)
+        )
+    return left == right
+
+
+def build_note_index_extra_metadata(note: ZoteroNote, title: str, source_hash: str) -> dict[str, Any]:
+    """Build the canonical note ``extra_metadata`` payload for Chroma/FTS writers."""
+    parent_item_key = note.parent_item_key or ""
+    return {
+        "content_type": "text/note",
+        "is_note": True,
+        "parent_item_key": parent_item_key,
+        "document_title": title,
+        "source_hash": source_hash,
+        "is_standalone": not bool(note.parent_item_key),
+        "note_index_version": NOTE_INDEX_SCHEMA_VERSION,
+    }
+
+
+def build_expected_note_index_record(
+    item_key: str,
+    item_id: int,
+    expected_chunks: list[Any],
+    extra_metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the exact expected Chroma/FTS record for a note from its chunks."""
+    indices = [chunk.chunk_index for chunk in expected_chunks]
+    if any(type(index) is not int for index in indices) or indices != list(
+        range(len(expected_chunks))
+    ):
+        raise ChunkSpanError(
+            f"Expected note chunk indices are not contiguous integers from zero for {item_key}: {indices}"
+        )
+
+    parent_item_key = (extra_metadata or {}).get("parent_item_key")
+    chroma_rows: dict[str, dict[str, Any]] = {}
+    chunk_meta_rows: dict[str, dict[str, Any]] = {}
+    fts_rows: list[tuple[str, str, str]] = []
+
+    for chunk in expected_chunks:
+        chunk_id = f"{item_key}::{chunk.chunk_index}"
+        metadata = {
+            "item_key": item_key,
+            "parent_item_key": parent_item_key or "",
+            "item_id": item_id,
+            "chunk_index": chunk.chunk_index,
+            "chunk_type": chunk.chunk_type,
+            "heading": chunk.heading_str or "",
+            "document_title": chunk.document_title or "",
+            "chunk_id": chunk_id,
+            "line_start": getattr(chunk, "line_start", 1),
+            "line_end": getattr(chunk, "line_end", 1),
+        }
+        if chunk.image_path:
+            metadata["image_path"] = chunk.image_path
+        if chunk.caption_source:
+            metadata["caption_source"] = chunk.caption_source
+        if chunk.vlm_model:
+            metadata["vlm_model"] = chunk.vlm_model
+        if extra_metadata:
+            for key, value in extra_metadata.items():
+                if value is not None:
+                    metadata[key] = value
+
+        text_hash = hashlib.sha256(chunk.text.encode("utf-8")).hexdigest()
+        chroma_rows[chunk_id] = {
+            "text_sha256": text_hash,
+            "metadata": metadata,
+        }
+        chunk_meta_rows[chunk_id] = {
+            "chunk_id": chunk_id,
+            "item_key": item_key,
+            "parent_item_key": parent_item_key,
+            "item_id": item_id,
+            "chunk_index": chunk.chunk_index,
+            "chunk_type": chunk.chunk_type,
+            "heading": chunk.heading_str,
+            "image_path": chunk.image_path,
+            "caption_source": chunk.caption_source,
+            "vlm_model": chunk.vlm_model,
+            "line_start": getattr(chunk, "line_start", 1),
+            "line_end": getattr(chunk, "line_end", 1),
+        }
+        fts_rows.append((chunk_id, item_key, text_hash))
+
+    return {
+        "chroma_rows": chroma_rows,
+        "chunk_meta_rows": chunk_meta_rows,
+        "fts_rows": fts_rows,
+    }
+
+
+def index_matches_note_snapshot(
+    expected_record: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> bool:
+    """Return True only when a store snapshot exactly matches the expected note record."""
+    snapshot_chroma_rows = snapshot["chroma_rows"]
+    snapshot_chunk_meta_rows = snapshot["chunk_meta_rows"]
+    snapshot_fts_rows = snapshot["fts_rows"]
+
+    snapshot_chroma: dict[str, dict[str, Any]] = {}
+    for row in snapshot_chroma_rows:
+        row_id = row["id"]
+        if row_id in snapshot_chroma:
+            return False
+        snapshot_chroma[row_id] = row
+
+    expected_chroma = expected_record["chroma_rows"]
+    if set(snapshot_chroma.keys()) != set(expected_chroma.keys()):
+        return False
+    for chunk_id, expected_row in expected_chroma.items():
+        actual_row = snapshot_chroma[chunk_id]
+        metadata = actual_row["metadata"]
+        if not isinstance(metadata, dict):
+            return False
+        for required_field in _REQUIRED_NOTE_CHROMA_FIELDS:
+            if required_field not in metadata:
+                return False
+        if actual_row["text_sha256"] != expected_row["text_sha256"]:
+            return False
+        if not _strict_values_equal(
+            _normalize_parent_for_compare(metadata),
+            _normalize_parent_for_compare(expected_row["metadata"]),
+        ):
+            return False
+
+    expected_chunk_meta = expected_record["chunk_meta_rows"]
+    if set(snapshot_chunk_meta_rows.keys()) != set(expected_chunk_meta.keys()):
+        return False
+    for chunk_id, expected_row in expected_chunk_meta.items():
+        actual_row = snapshot_chunk_meta_rows[chunk_id]
+        if not _strict_values_equal(
+            _normalize_parent_for_compare(actual_row),
+            _normalize_parent_for_compare(expected_row),
+        ):
+            return False
+
+    expected_fts = expected_record["fts_rows"]
+    if len(snapshot_fts_rows) != len(expected_fts):
+        return False
+    if sorted(snapshot_fts_rows) != sorted(expected_fts):
+        return False
+    return True
+
 
 def supersede_metadata_bundle_if_needed(parent_key: str, syncer: Any) -> None:
-    """If a text/zotero-metadata bundle exists for parent_key, atomically purge it."""
+    """If a text/zotero-metadata bundle exists for parent_key, purge it sequentially."""
     if not parent_key:
         return
     existing_meta = syncer.processor.get_metadata(parent_key)
@@ -91,16 +327,115 @@ class LibrarySyncer:
 
     # ---- public API --------------------------------------------------------
 
+    def _note_lock(self, item_key: str) -> threading.RLock:
+        """Return the per-note reentrant lock for this syncer's Zotero data dir."""
+        data_dir = getattr(self, "_zotero_data_dir", None)
+        if not data_dir:
+            data_dir = getattr(getattr(self, "processor", None), "_cache_dir", "")
+        return _get_note_lock(data_dir, item_key)
+
+    def _revalidate_live_note(self, note_key: str) -> ZoteroNote | None:
+        """Best-effort live note liveness + fetch under the per-note lock."""
+        if not self.db:
+            return None
+        if not self.db.is_item_active(note_key):
+            return None
+        fresh = self.db.get_note_by_key(note_key)
+        if fresh is None:
+            return None
+        if not self.db.is_item_active(note_key):
+            return None
+        return fresh
+
     def purge_item(self, item_key: str, regenerate_index: bool = True) -> None:
-        """Atomically purge an item across all four datastores: disk bundle, metadata DB, vector/FTS store, and root index."""
+        """Sequentially purge an item across all four datastores: disk bundle, metadata DB, vector/FTS store, and root index.
+
+        Purge is ordered, not atomic; a failure can leave partial state across
+        datastores until retried by the next sync or purge.
+        """
         if not item_key:
             return
-        self.processor.delete_cached(item_key, update_root_index=False)
-        self.store.delete_document(item_key)
-        if regenerate_index:
-            self.processor.regenerate_root_index()
+        with self._note_lock(item_key):
+            self.processor.delete_cached(item_key, update_root_index=False)
+            self.store.delete_document(item_key)
+            if regenerate_index:
+                self.processor.regenerate_root_index()
 
-    def sync_metadata_staleness(self) -> dict[str, int]:
+    def _sync_note_index(
+        self,
+        note: ZoteroNote,
+        *,
+        force: bool = False,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> str:
+        """Reconcile one note's Chroma/FTS index against its live canonical bundle.
+
+        Runs inside the per-note lock. Returns ``"skipped"``, ``"cleared"``, or
+        ``"processed"``. Failures propagate so callers leave a snapshot mismatch
+        for the next sweep to retry (no durable pending state is written).
+        """
+        with self._note_lock(note.note_key):
+            if cancel_check is not None and cancel_check():
+                return "skipped"
+            live = self._revalidate_live_note(note.note_key)
+            if live is None:
+                return "skipped"
+
+            parts = compose_note_bundle_document(live)
+            full_doc_bytes = parts.full_doc.encode("utf-8")
+            note_dir, _ = materialize_note_bundle(live, self)
+            doc_path = Path(note_dir) / "document.md"
+            try:
+                actual_bytes = doc_path.read_bytes()
+            except OSError as exc:
+                raise RuntimeError(
+                    f"Note bundle document.md is unreadable for {live.note_key}: {exc}"
+                ) from exc
+            if actual_bytes != full_doc_bytes:
+                raise RuntimeError(
+                    f"Note bundle document.md bytes differ from canonical composition for {live.note_key}"
+                )
+
+            title = parts.title
+            source_hash = parts.source_hash
+            chunks = chunk_note_bundle_document(
+                parts.full_doc,
+                document_title=title,
+                max_chars=CHUNK_MAX_CHARS,
+                overlap_chars=CHUNK_OVERLAP_CHARS,
+            )
+            has_indexable_content = note_bundle_has_indexable_content(parts.full_doc)
+            if not chunks and has_indexable_content:
+                raise ChunkSpanError(
+                    f"Non-empty note bundle produced zero chunks for {live.note_key}"
+                )
+
+            extra_metadata = build_note_index_extra_metadata(live, title, source_hash)
+            expected_record = build_expected_note_index_record(
+                live.note_key, live.note_id, chunks, extra_metadata
+            )
+
+            if not force:
+                snapshot = self.store.get_note_index_snapshot(live.note_key)
+                if index_matches_note_snapshot(expected_record, snapshot):
+                    return "skipped"
+
+            if not chunks:
+                if has_indexable_content:
+                    raise ChunkSpanError(
+                        f"Non-empty note bundle produced zero chunks for {live.note_key}"
+                    )
+                self.store.delete_document(live.note_key)
+                return "cleared"
+
+            self.store.ingest_note_document(
+                live.note_key, live.note_id, chunks, extra_metadata
+            )
+            return "processed"
+
+    def sync_metadata_staleness(
+        self, cancel_check: Callable[[], bool] | None = None
+    ) -> dict[str, int]:
         """Scan cached bundles and synchronize frontmatter and FTS5 for any modified in Zotero.
 
         Executes a <5ms batched staleness check comparing conversion_meta.db against
@@ -109,7 +444,8 @@ class LibrarySyncer:
         or OCR engines.
 
         Returns:
-            Summary dict containing counts of total, updated, skipped, and errored items.
+            Summary dict containing counts of total, updated, skipped, and errored items,
+            plus note bundle refresh and note index reconciliation counters.
         """
         from zocrates.rag.frontmatter_refresher import sync_stale_metadata
         md_cache = get_corpus_dir(self._zotero_data_dir)
@@ -118,6 +454,29 @@ class LibrarySyncer:
             store=self.store,
             cache_dir=md_cache,
         )
+
+        # Writer 5 counterpart of the frontmatter sweep: refresh note bundles whose
+        # content, parent, or title drifted, then reconcile their search index rows.
+        try:
+            notes_res = self.refresh_note_bundles(cancel_check=cancel_check)
+        except Exception as exc:
+            logger.warning("Note bundle sweep failed: %s", exc)
+            notes_res = {
+                "refreshed": 0,
+                "skipped": 0,
+                "errored": 0,
+                "indexed": 0,
+                "cleared": 0,
+                "index_skipped": 0,
+                "index_errored": 0,
+            }
+        res["notes_refreshed"] = notes_res["refreshed"]
+        res["notes_skipped"] = notes_res["skipped"]
+        res["notes_errored"] = notes_res["errored"]
+        res["notes_indexed"] = notes_res["indexed"]
+        res["notes_cleared"] = notes_res["cleared"]
+        res["notes_index_skipped"] = notes_res["index_skipped"]
+        res["notes_index_errored"] = notes_res["index_errored"]
 
         # Sync-time janitor: purge headless or deleted items on backend startup
         try:
@@ -142,6 +501,133 @@ class LibrarySyncer:
             logger.warning("Error checking orphans during staleness sync: %s", exc)
 
         return res
+
+    def refresh_note_bundles(
+        self, cancel_check: Callable[[], bool] | None = None
+    ) -> dict[str, int]:
+        """Re-materialize drifted note bundles and reconcile their search index rows.
+
+        Keeps the preliminary fail-open parent-activity filter, then per note under
+        the per-note lock: revalidates live state, verifies/refreshes the bundle
+        (metadata hash/title/parent AND raw ``document.md`` bytes), and only after
+        the bundle is verified current calls ``_sync_note_index()`` so legacy,
+        stale, or partial indexes reconcile even when the bundle was already current.
+
+        Notes whose parent item is trashed are skipped: ``get_all_notes()`` only filters
+        the note's own ``deletedItems`` row, and the orphan janitor purges parent-deleted
+        notes in the same sweep, so materializing them would repeat on every sweep.
+
+        Returns:
+            Additive counts: ``refreshed``/``skipped``/``errored`` for bundles and
+            ``indexed``/``cleared``/``index_skipped``/``index_errored`` for index rows.
+        """
+        from zocrates.rag.document_processor import note_bundle_is_current
+
+        counts = {
+            "refreshed": 0,
+            "skipped": 0,
+            "errored": 0,
+            "indexed": 0,
+            "cleared": 0,
+            "index_skipped": 0,
+            "index_errored": 0,
+        }
+        if not self.db:
+            return counts
+        try:
+            notes = self.db.get_all_notes()
+        except Exception as exc:
+            logger.warning("Note bundle sweep skipped (Zotero read failed): %s", exc)
+            return counts
+        if not notes:
+            return counts
+
+        parent_keys = list({n.parent_item_key for n in notes if n.parent_item_key})
+        if parent_keys:
+            try:
+                active_parents = self.db.get_active_item_keys(parent_keys)
+            except Exception as exc:
+                logger.warning(
+                    "Note bundle sweep parent check failed (keeping all notes): %s", exc
+                )
+                active_parents = set(parent_keys)
+            notes = [
+                n
+                for n in notes
+                if not n.parent_item_key or n.parent_item_key in active_parents
+            ]
+            if not notes:
+                return counts
+
+        cache_dir = self.processor._cache_dir
+
+        for note in notes:
+            if cancel_check is not None and cancel_check():
+                break
+            with self._note_lock(note.note_key):
+                try:
+                    live = self._revalidate_live_note(note.note_key)
+                    if live is None:
+                        counts["skipped"] += 1
+                        counts["index_skipped"] += 1
+                        continue
+
+                    parts = compose_note_bundle_document(live)
+                    full_doc_bytes = parts.full_doc.encode("utf-8")
+                    doc_path = cache_dir / live.note_key / "document.md"
+                    try:
+                        bytes_current = doc_path.exists() and doc_path.read_bytes() == full_doc_bytes
+                    except OSError:
+                        bytes_current = False
+                    metadata_current = note_bundle_is_current(
+                        self.processor.get_metadata(live.note_key),
+                        source_hash=parts.source_hash,
+                        title=parts.title,
+                        parent_item_key=live.parent_item_key,
+                    )
+
+                    bundle_verified = False
+                    if bytes_current and metadata_current:
+                        counts["skipped"] += 1
+                        bundle_verified = True
+                    else:
+                        try:
+                            materialize_note_bundle(live, self)
+                            if not doc_path.exists() or doc_path.read_bytes() != full_doc_bytes:
+                                raise RuntimeError(
+                                    f"Note bundle document.md bytes differ after materialization for {live.note_key}"
+                                )
+                            counts["refreshed"] += 1
+                            bundle_verified = True
+                        except Exception as exc:
+                            logger.warning(
+                                "Note bundle refresh failed for %s: %s", live.note_key, exc
+                            )
+                            counts["errored"] += 1
+                            bundle_verified = False
+
+                    if bundle_verified:
+                        try:
+                            status = self._sync_note_index(
+                                live, cancel_check=cancel_check
+                            )
+                            if status == "processed":
+                                counts["indexed"] += 1
+                            elif status == "cleared":
+                                counts["cleared"] += 1
+                            else:
+                                counts["index_skipped"] += 1
+                        except Exception as exc:
+                            logger.warning(
+                                "Note index sync failed for %s: %s", live.note_key, exc
+                            )
+                            counts["index_errored"] += 1
+                except Exception as exc:
+                    logger.warning(
+                        "Note bundle refresh failed for %s: %s", note.note_key, exc
+                    )
+                    counts["errored"] += 1
+        return counts
 
     async def full_sync(
         self,
@@ -212,11 +698,16 @@ class LibrarySyncer:
         auto_aborted = False
         # Synchronize metadata for existing bundles modified in Zotero
         try:
-            staleness_res = await asyncio.to_thread(self.sync_metadata_staleness)
+            staleness_res = await asyncio.to_thread(
+                self.sync_metadata_staleness, cancel_check=_cancel_requested
+            )
             logger.info("Metadata staleness sync in full_sync complete: %s", staleness_res)
         except Exception as exc:
             logger.warning("Error during metadata staleness sync in full_sync: %s", exc)
             staleness_res = {"updated": 0}
+
+        if _cancel_requested():
+            cancelled = True
 
         items = self.db.get_all_items()
         standalone_notes = self.db.get_standalone_notes()
@@ -245,6 +736,8 @@ class LibrarySyncer:
                 self.processor.ensure_parent_item_key(att.item_key, att.parent_item_key)
 
         for item in items:
+            if cancelled:
+                break
             try:
                 result = await self._ingest_item(
                     item.item_id, item.item_key, item.title, evaluate_edges=False
@@ -275,6 +768,8 @@ class LibrarySyncer:
                 break
 
         for note in standalone_notes:
+            if cancelled:
+                break
             try:
                 result = await self._ingest_standalone_note(note)
                 if result == "processed":
@@ -303,6 +798,8 @@ class LibrarySyncer:
                 break
 
         for att in standalone_attachments:
+            if cancelled:
+                break
             try:
                 result = await self._ingest_standalone_attachment(att)
                 if result == "processed":
@@ -446,9 +943,10 @@ class LibrarySyncer:
             try:
                 if item.item_type == "note":
                     note = self.db.get_note_by_id(item.item_id)
-                    if note:
-                        await self._ingest_standalone_note(note, force=True)
-                        processed += 1
+                    if note and self.db.is_item_active(note.note_key):
+                        note_result = await self._ingest_standalone_note(note, force=True)
+                        if note_result == "processed":
+                            processed += 1
                 elif item.item_type == "attachment":
                     att = self.db.get_attachment_by_id(item.item_id)
                     if att:
@@ -749,129 +1247,67 @@ class LibrarySyncer:
         # 2. Ingest each attached child note under its own note_key
         notes_processed = False
         for n in child_notes:
-            # Materialize the OKF bundle first (idempotent, non-LLM, <5ms)
-            # so notes are accessible via get_document_toc/read_document.
-            bundle_dir = self.processor._cache_dir / n.note_key
-            if force or not (bundle_dir / "document.md").exists():
-                try:
-                    materialize_note_bundle(n, self)
-                except Exception as exc:
-                    logger.warning(
-                        "Note bundle materialization failed for %s: %s",
-                        n.note_key,
-                        exc,
-                    )
-
-            if not force and self.store.is_ingested(n.note_key):
-                continue
-            n_text = convert_note_html_to_markdown(n.note_html)
-            if not n_text.strip():
-                continue
-            n_title = n.title.strip() if n.title.strip() else f"Note on {document_title}"
-            n_chunks = chunk_markdown(
-                n_text,
-                max_chars=CHUNK_MAX_CHARS,
-                overlap_chars=CHUNK_OVERLAP_CHARS,
-                document_title=n_title,
-            )
-            if n_chunks:
-                await loop.run_in_executor(
-                    None,
-                    self.store.ingest_document,
-                    n.note_key,
-                    n.note_id,
-                    n_chunks,
-                    {"content_type": "text/note", "is_note": True, "parent_item_key": item_key},
+            try:
+                note_result = await self._ingest_note(
+                    n, force=force, evaluate_edges=evaluate_edges
                 )
-                notes_processed = True
-
-                if evaluate_edges:
-                    try:
-                        from zocrates.rag.graph_engine import evaluate_and_persist_edges
-
-                        await loop.run_in_executor(
-                            None,
-                            evaluate_and_persist_edges,
-                            n.note_key,
-                            self,
-                            True,
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "Edge evaluation failed for child note %s: %s",
-                            n.note_key,
-                            exc,
-                        )
+                if note_result == "processed":
+                    notes_processed = True
+            except Exception as exc:
+                logger.warning(
+                    "Note ingest failed for %s: %s",
+                    n.note_key,
+                    exc,
+                )
 
         if item_processed or notes_processed:
             gc.collect()
             return "processed"
         return "skipped"
 
+    async def _ingest_note(
+        self,
+        note: ZoteroNote,
+        *,
+        force: bool = False,
+        evaluate_edges: bool = True,
+    ) -> str:
+        """Canonical async note entry: offload locked bundle+index reconciliation.
+
+        Returns ``"processed"`` for rebuilt/cleared note rows and ``"skipped"``
+        for no-op/inactive notes.
+        """
+        loop = asyncio.get_event_loop()
+
+        def _work() -> str:
+            with self._note_lock(note.note_key):
+                status = self._sync_note_index(note, force=force)
+                if evaluate_edges and status == "processed":
+                    try:
+                        from zocrates.rag.graph_engine import evaluate_and_persist_edges
+
+                        evaluate_and_persist_edges(note.note_key, self, True)
+                    except Exception as exc:
+                        logger.warning(
+                            "Edge evaluation failed for note %s: %s",
+                            note.note_key,
+                            exc,
+                        )
+                return status
+
+        raw_status = await loop.run_in_executor(None, _work)
+        if raw_status in ("processed", "cleared"):
+            return "processed"
+        return "skipped"
+
     async def _ingest_standalone_note(
         self, note: ZoteroNote, force: bool = False
     ) -> str:
-        """Convert and index a standalone Zotero note."""
-        # Materialize the OKF bundle first (idempotent, non-LLM, <5ms)
-        # so standalone notes are accessible via get_document_toc/read_document.
-        bundle_dir = self.processor._cache_dir / note.note_key
-        if force or not (bundle_dir / "document.md").exists():
-            try:
-                materialize_note_bundle(note, self)
-            except Exception as exc:
-                logger.warning(
-                    "Note bundle materialization failed for %s: %s",
-                    note.note_key,
-                    exc,
-                )
-
-        if not force and self.store.is_ingested(note.note_key):
-            return "skipped"
-
-        note_text = convert_note_html_to_markdown(note.note_html)
-        if not note_text.strip():
-            return "skipped"
-
-        note_title = note.title.strip() if note.title.strip() else "Standalone Note"
-        chunks = chunk_markdown(
-            note_text,
-            max_chars=CHUNK_MAX_CHARS,
-            overlap_chars=CHUNK_OVERLAP_CHARS,
-            document_title=note_title,
-        )
-        if not chunks:
-            return "skipped"
-
-        loop = asyncio.get_event_loop()
-        await loop.run_in_executor(
-            None,
-            self.store.ingest_document,
-            note.note_key,
-            note.note_id,
-            chunks,
-            {"content_type": "text/note", "is_note": True, "is_standalone": True},
-        )
-
-        try:
-            from zocrates.rag.graph_engine import evaluate_and_persist_edges
-
-            await loop.run_in_executor(
-                None,
-                evaluate_and_persist_edges,
-                note.note_key,
-                self,
-                True,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Edge evaluation failed for standalone note %s: %s",
-                note.note_key,
-                exc,
-            )
-
-        gc.collect()
-
-        return "processed"
+        """Convert and index a standalone or parent-detached Zotero note."""
+        result = await self._ingest_note(note, force=force)
+        if result == "processed":
+            gc.collect()
+        return result
 
     async def _ingest_standalone_attachment(
         self, attachment: ZoteroAttachment, force: bool = False
@@ -1062,7 +1498,7 @@ class LibrarySyncer:
             if att:
                 return await self._ingest_standalone_attachment(att, force=force)
             note = self.db.get_note_by_key(target_key)
-            if note:
+            if note and self.db.is_item_active(note.note_key):
                 return await self._ingest_standalone_note(note, force=force)
             return "skipped"
 
@@ -1074,7 +1510,7 @@ class LibrarySyncer:
             if att:
                 return await self._ingest_standalone_attachment(att, force=force)
             note = self.db.get_note_by_id(target_id)
-            if note:
+            if note and self.db.is_item_active(note.note_key):
                 return await self._ingest_standalone_note(note, force=force)
 
         return "skipped"

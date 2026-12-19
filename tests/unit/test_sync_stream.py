@@ -434,26 +434,61 @@ async def test_full_sync_progress_callback_failure_is_fail_open(tmp_path):
 async def test_full_sync_cooperative_cancel_stops_and_skips_tail(tmp_path):
     syncer = _make_min_syncer(tmp_path, [_make_item(1), _make_item(2), _make_item(3)])
     calls: list[int] = []
+    polls: list[bool] = []
 
     async def ingest(item_id, item_key, title, *a, **k):
         calls.append(item_id)
         return "processed"
 
     syncer._ingest_item = AsyncMock(side_effect=ingest)
-    # Cancel after the first item completes
+    # Poll 1 is the post-staleness check (before item 1); poll 2 is after item 1.
     state = {"count": 0}
 
     def cancel_check() -> bool:
         state["count"] += 1
-        return True  # first poll happens after item 1 completes
+        if state["count"] == 1:
+            polls.append(False)
+            return False
+        polls.append(True)
+        return True
 
     with patch.object(LibrarySyncer, "purge_item") as mock_purge:
         summary = await syncer.full_sync(cancel_check=cancel_check)
 
     assert summary["cancelled"] is True
     assert summary["auto_aborted"] is False
+    assert polls == [False, True]
     assert len(calls) == 1  # current item finished, then stopped
     mock_purge.assert_not_called()  # tail orphan purge skipped
+
+
+@pytest.mark.asyncio
+async def test_full_sync_initial_sweep_cancellation_stops_before_item_loop(tmp_path):
+    syncer = _make_min_syncer(tmp_path, [_make_item(1), _make_item(2)])
+    syncer._ingest_item = AsyncMock(return_value="processed")
+    syncer._ingest_standalone_note = AsyncMock(return_value="processed")
+    seen_staleness_cancel: list[object] = []
+
+    def _staleness(cancel_check=None):
+        seen_staleness_cancel.append(cancel_check)
+        return {"updated": 0}
+
+    syncer.sync_metadata_staleness = MagicMock(side_effect=_staleness)
+    polls = {"count": 0}
+
+    def cancel_check() -> bool:
+        polls["count"] += 1
+        return True  # canceled during initial note reindex
+
+    with patch.object(LibrarySyncer, "purge_item") as mock_purge:
+        summary = await syncer.full_sync(cancel_check=cancel_check)
+
+    assert callable(seen_staleness_cancel[0])
+    assert summary["cancelled"] is True
+    assert summary["processed"] == 0
+    syncer._ingest_item.assert_not_called()
+    syncer._ingest_standalone_note.assert_not_called()
+    mock_purge.assert_not_called()
 
 
 @pytest.mark.asyncio

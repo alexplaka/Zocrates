@@ -16,6 +16,7 @@ Reranking hook
 other reranker can be plugged in later without changing the call-site.
 """
 
+import hashlib
 import logging
 import re
 import sqlite3
@@ -39,6 +40,15 @@ from zocrates.config import (
 from zocrates.rag.embeddings import EmbedFn
 
 logger = logging.getLogger(__name__)
+
+# Version stamped into note chunk metadata (``note_index_version``) so exact
+# snapshot matching can reject legacy/unversioned note rows.
+NOTE_INDEX_SCHEMA_VERSION = 1
+
+
+def _text_sha256(text: str | None) -> str:
+    """Return the SHA-256 hex digest of a stored chunk text value."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -253,8 +263,7 @@ class VectorStore:
                 expected_name,
                 actual_dim,
             )
-            self.active_collection_name = expected_name
-            self._collection = self._client.get_or_create_collection(
+            new_collection = self._client.get_or_create_collection(
                 name=expected_name,
                 metadata={
                     "hnsw:space": "cosine",
@@ -262,6 +271,8 @@ class VectorStore:
                     "dimension": str(actual_dim),
                 },
             )
+            self._collection = new_collection
+            self.active_collection_name = expected_name
 
     @property
     def fts_path(self) -> Path:
@@ -311,82 +322,208 @@ class VectorStore:
             if embeddings and len(embeddings[0]) > 0:
                 self._ensure_collection_dimension(len(embeddings[0]))
 
-            parent_item_key = (extra_metadata or {}).get("parent_item_key")
-            ids = [f"{item_key}::{c.chunk_index}" for c in chunks]
-            metadatas = []
-            for c in chunks:
-                m = {
-                    "item_key": item_key,
-                    "parent_item_key": parent_item_key or "",
-                    "item_id": item_id,
-                    "chunk_index": c.chunk_index,
-                    "chunk_type": c.chunk_type,
-                    "heading": c.heading_str or "",
-                    "document_title": c.document_title or "",
-                    "chunk_id": f"{item_key}::{c.chunk_index}",
-                    "line_start": getattr(c, "line_start", 1),
-                    "line_end": getattr(c, "line_end", 1),
-                }
-                if c.image_path:
-                    m["image_path"] = c.image_path
-                if c.caption_source:
-                    m["caption_source"] = c.caption_source
-                if c.vlm_model:
-                    m["vlm_model"] = c.vlm_model
-                if extra_metadata:
-                    for k, v in extra_metadata.items():
-                        if v is not None:
-                            m[k] = v
-                metadatas.append(m)
+            self._write_document_chunks(
+                item_key, item_id, chunks, texts, embeddings, extra_metadata
+            )
 
-            try:
-                # Chroma batch upsert
-                self._collection.upsert(
-                    ids=ids,
-                    embeddings=embeddings,
-                    documents=texts,
-                    metadatas=metadatas,
+    def _write_document_chunks(
+            self,
+            item_key: str,
+            item_id: int,
+            chunks: list[ChunkResult],
+            texts: list[str],
+            embeddings: list[Any],
+            extra_metadata: dict[str, Any] | None,
+    ) -> None:
+        """Write Chroma and FTS projections for pre-computed chunks/embeddings.
+
+        Shared by generic ``ingest_document()`` and ``ingest_note_document()``
+        so metadata/ID/text projections stay byte-for-byte identical. Callers
+        must hold ``self._rw_lock`` and have already removed old keyed rows.
+        """
+        parent_item_key = (extra_metadata or {}).get("parent_item_key")
+        ids = [f"{item_key}::{c.chunk_index}" for c in chunks]
+        metadatas = []
+        for c in chunks:
+            m = {
+                "item_key": item_key,
+                "parent_item_key": parent_item_key or "",
+                "item_id": item_id,
+                "chunk_index": c.chunk_index,
+                "chunk_type": c.chunk_type,
+                "heading": c.heading_str or "",
+                "document_title": c.document_title or "",
+                "chunk_id": f"{item_key}::{c.chunk_index}",
+                "line_start": getattr(c, "line_start", 1),
+                "line_end": getattr(c, "line_end", 1),
+            }
+            if c.image_path:
+                m["image_path"] = c.image_path
+            if c.caption_source:
+                m["caption_source"] = c.caption_source
+            if c.vlm_model:
+                m["vlm_model"] = c.vlm_model
+            if extra_metadata:
+                for k, v in extra_metadata.items():
+                    if v is not None:
+                        m[k] = v
+            metadatas.append(m)
+
+        try:
+            # Chroma batch upsert
+            self._collection.upsert(
+                ids=ids,
+                embeddings=embeddings,
+                documents=texts,
+                metadatas=metadatas,
+            )
+
+            # FTS5 idempotent delete-then-insert
+            with _open_fts_db(self._fts_path) as conn:
+                conn.execute("DELETE FROM chunks_fts WHERE item_key = ?", (item_key,))
+                conn.execute("DELETE FROM chunk_meta WHERE item_key = ?", (item_key,))
+                conn.executemany(
+                    "INSERT INTO chunks_fts (chunk_id, item_key, chunk_text) VALUES (?, ?, ?)",
+                    [(cid, item_key, text) for cid, text in zip(ids, texts, strict=False)],
+                )
+                conn.executemany(
+                    """
+                    INSERT INTO chunk_meta (
+                        chunk_id, item_key, parent_item_key, item_id,
+                        chunk_index, chunk_type, heading, image_path,
+                        caption_source, vlm_model, line_start, line_end
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            cid,
+                            item_key,
+                            parent_item_key,
+                            item_id,
+                            c.chunk_index,
+                            c.chunk_type,
+                            c.heading_str,
+                            c.image_path,
+                            c.caption_source,
+                            c.vlm_model,
+                            getattr(c, "line_start", 1),
+                            getattr(c, "line_end", 1),
+                        )
+                        for cid, c in zip(ids, chunks, strict=False)
+                    ],
+                )
+                conn.commit()
+
+            logger.info("Ingested %d chunks for item_key=%s", len(chunks), item_key)
+        finally:
+            del texts, embeddings, ids, metadatas
+
+    def ingest_note_document(
+            self,
+            item_key: str,
+            item_id: int,
+            chunks: list[ChunkResult],
+            extra_metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Delete-and-rebuild a note's chunks with embeddings computed before delete.
+
+        Embeddings are computed and validated before any Chroma/FTS mutation so
+        an embedder failure leaves previously searchable note rows untouched.
+        After successful embedding, old keyed rows are deleted and new rows are
+        written through the shared ``ingest_document()`` projection writer.
+
+        Args:
+            item_key: Note Zotero item key.
+            item_id: Numeric Zotero item ID stored as chunk metadata.
+            chunks: Non-empty ordered list of source-mapped note chunks.
+            extra_metadata: Additional non-None metadata merged into Chroma rows.
+        """
+        if not chunks:
+            return
+
+        with self._rw_lock:
+            texts = [c.text for c in chunks]
+            embeddings = self._embedder(texts, task="retrieval", prompt_name="document")
+
+            if embeddings is None or len(embeddings) != len(texts):
+                raise ValueError(
+                    f"Embedder returned {0 if embeddings is None else len(embeddings)} "
+                    f"vectors for {len(texts)} note chunks"
+                )
+            dimensions = set()
+            for vector in embeddings:
+                if vector is None or len(vector) == 0:
+                    raise ValueError("Embedder returned an empty vector for a note chunk")
+                dimensions.add(len(vector))
+            if len(dimensions) != 1:
+                raise ValueError(
+                    f"Embedder returned inconsistent vector dimensions: {sorted(dimensions)}"
+                )
+            self._ensure_collection_dimension(dimensions.pop())
+            self._delete_item(item_key)
+            self._write_document_chunks(
+                item_key, item_id, chunks, texts, embeddings, extra_metadata
+            )
+
+    def get_note_index_snapshot(self, item_key: str) -> dict[str, Any]:
+        """Read raw Chroma/FTS state for a note keyed by ``item_key``.
+
+        Read-only and fail-closed: active collection rows keyed by
+        ``item_key`` metadata plus FTS ``chunk_meta`` rows (all columns keyed
+        by ``chunk_id``) and the full ``chunks_fts`` row multiset including
+        duplicates. Read errors propagate (never converted to an empty or
+        matching snapshot).
+
+        Args:
+            item_key: Note Zotero item key.
+
+        Returns:
+            Dict with ``chroma_rows``, ``chunk_meta_rows``, and ``fts_rows``.
+        """
+        with self._rw_lock:
+            chroma_result = self._collection.get(
+                where={"item_key": item_key},
+                include=["documents", "metadatas"],
+            )
+            ids = chroma_result.get("ids") or []
+            documents = chroma_result.get("documents") or []
+            metadatas = chroma_result.get("metadatas") or []
+            if not (len(ids) == len(documents) == len(metadatas)):
+                raise ValueError(
+                    f"Chroma snapshot returned misaligned rows for {item_key}: "
+                    f"ids={len(ids)} documents={len(documents)} metadatas={len(metadatas)}"
                 )
 
-                # FTS5 idempotent delete-then-insert
-                with _open_fts_db(self._fts_path) as conn:
-                    conn.execute("DELETE FROM chunks_fts WHERE item_key = ?", (item_key,))
-                    conn.execute("DELETE FROM chunk_meta WHERE item_key = ?", (item_key,))
-                    conn.executemany(
-                        "INSERT INTO chunks_fts (chunk_id, item_key, chunk_text) VALUES (?, ?, ?)",
-                        [(cid, item_key, text) for cid, text in zip(ids, texts, strict=False)],
-                    )
-                    conn.executemany(
-                        """
-                        INSERT INTO chunk_meta (
-                            chunk_id, item_key, parent_item_key, item_id,
-                            chunk_index, chunk_type, heading, image_path,
-                            caption_source, vlm_model, line_start, line_end
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        [
-                            (
-                                cid,
-                                item_key,
-                                parent_item_key,
-                                item_id,
-                                c.chunk_index,
-                                c.chunk_type,
-                                c.heading_str,
-                                c.image_path,
-                                c.caption_source,
-                                c.vlm_model,
-                                getattr(c, "line_start", 1),
-                                getattr(c, "line_end", 1),
-                            )
-                            for cid, c in zip(ids, chunks, strict=False)
-                        ],
-                    )
-                    conn.commit()
+            chroma_rows = [
+                {
+                    "id": cid,
+                    "text_sha256": _text_sha256(doc),
+                    "metadata": dict(meta or {}),
+                }
+                for cid, doc, meta in zip(ids, documents, metadatas, strict=True)
+            ]
 
-                logger.info("Ingested %d chunks for item_key=%s", len(chunks), item_key)
-            finally:
-                del texts, embeddings, ids, metadatas
+            with _open_fts_db(self._fts_path) as conn:
+                chunk_meta_rows_raw = conn.execute(
+                    "SELECT * FROM chunk_meta WHERE item_key = ?", (item_key,)
+                ).fetchall()
+                chunk_meta_rows = {
+                    row["chunk_id"]: dict(row) for row in chunk_meta_rows_raw
+                }
+                fts_rows_raw = conn.execute(
+                    "SELECT chunk_id, item_key, chunk_text FROM chunks_fts WHERE item_key = ?",
+                    (item_key,),
+                ).fetchall()
+                fts_rows = [
+                    (row["chunk_id"], row["item_key"], _text_sha256(row["chunk_text"]))
+                    for row in fts_rows_raw
+                ]
+
+            return {
+                "chroma_rows": chroma_rows,
+                "chunk_meta_rows": chunk_meta_rows,
+                "fts_rows": fts_rows,
+            }
 
     def is_ingested(self, item_key: str) -> bool:
         """Check whether any chunks exist for item_key in the active collection.

@@ -37,17 +37,17 @@ The user remains the sole arbiter of what constitutes permanent knowledge:
 
 ## 2. Native Note Ingestion & OKF Bundle Architecture
 
-When a note is created or edited in Zotero, the document conversion engine materializes an Open Knowledge Format (OKF v0.2) bundle in `corpus/<note_key>/`:
+When a note is created or edited in Zotero, the document conversion engine materializes an Open Knowledge Format (OKF v0.2) bundle in `corpus/<note_key>/`. Unlike attachment-backed documents (PDFs, HTML, Markdown files), which are treated as immutable source inputs and change only when replaced or explicitly re-converted, **Zotero notes are the only mutable document type in Zotero**: users edit note HTML in place while the item key and parent context can change. This is why notes require the sync-driven bundle refresh and exact index-reconciliation lifecycle described below instead of relying solely on ingest-time `is_ingested()` gating:
 
 ```mermaid
 graph LR
-    ZNOTE[Zotero Note HTML] --> SHA[Compute SHA-256 Hash]
-    SHA --> DIFF{Hash matches conversion_meta?}
-    DIFF -- Yes --> FAST[Fast Path: Reuse Cache <0.1ms]
-    DIFF -- No --> CONV[Convert HTML to Markdown]
-    CONV --> SUMM[Deterministic Extractive Summary]
+    ZNOTE[Zotero Note HTML] --> CONV[Convert HTML to Markdown & Compose Canonical Bundle]
+    CONV --> DIFF{"Metadata fresh: source_hash + parent_item_key + title,<br/>AND document.md bytes match canonical?"}
+    DIFF -- Yes --> FAST[Fast Path: Skip Bundle Rewrite]
+    DIFF -- No --> SUMM[Deterministic Extractive Summary]
     SUMM --> BUNDLE[Save OKF Note Bundle]
-    BUNDLE --> INDEX[Index into ChromaDB + SQLite FTS5]
+    FAST --> INDEX[Sync/Startup Note Sync: exact snapshot check,<br/>embed-before-delete rebuild or empty clear]
+    BUNDLE --> INDEX
 ```
 
 ### 2.1 Strictly Non-LLM Summarization Policy
@@ -57,10 +57,12 @@ To eliminate API costs and ensure deterministic execution, notes bypass LLM summ
 * **Long Notes (≥ 100 words)**: Use a deterministic, non-LLM extractive method (`abstract_source = "extractive"`) that extracts the first non-heading paragraph up to 300 characters (<5ms latency, $0 API cost).
 
 ### 2.2 SHA-256 Staleness Tracking
-Edits in Zotero are tracked via SHA-256 hashes stored in `conversion_meta.db`. When an agent calls `read_document` or `get_document_toc` on a note key, `_resolve_bundle_dir` compares the current HTML hash against `source_hash`:
+Edits in Zotero are tracked via SHA-256 hashes stored in `conversion_meta.db`, paired with canonical bundle bytes and exact index snapshots. Note bundle refresh on sync/startup (and direct note ingestion through the shared note sync helper) compares live note HTML hash, title, `parent_item_key`, and raw `document.md` bytes:
 
-* If unchanged: returns the cached bundle via the fast path in **<0.1ms**.
-* If edited: atomically re-materializes the bundle and updates vector/FTS indices on the fly.
+* If unchanged and the exact Chroma/FTS snapshot matches: returns the cached bundle and skips index work with **zero embeddings**.
+* If edited or the bundle is stale: refreshes the OKF bundle, verifies canonical bytes, and reconciles the note index through delete-and-rebuild. Non-empty rebuilds compute/validate embeddings before deleting old rows; empty or heading-only notes clear old rows.
+* If the bundle is already current but the exact Chroma/FTS snapshot mismatches (legacy/stale/partial index rows): skips bundle rewriting and still reconciles the note index through delete-and-rebuild.
+* On-demand `read_document`/`get_document_toc` resolution via `_resolve_bundle_dir` can materialize a missing bundle, but bundle-only toolkit resolution does not update the index itself; index reconciliation happens on the next sync/startup sweep or direct note ingestion (this deferred writer converges then). Notes are refreshed and reconciled by sync/startup sweeps and direct note ingestion; `/batch-index` has no note indexing path and skips explicit note keys, and library conversion status is attachment-oriented.
 
 ---
 
