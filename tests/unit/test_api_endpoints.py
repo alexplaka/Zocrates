@@ -2825,6 +2825,7 @@ class TestBatchIndexEndpoint:
         md_file.write_text("# Test Document\n\nSome chunk content.", encoding="utf-8")
 
         mock_syncer.processor.cache_dir = cache_dir
+        mock_syncer.db.is_note_key.return_value = False
         mock_syncer.db.get_attachment_by_key.return_value = MagicMock(
             item_key="ATT1",
             parent_item_key="ITEM1",

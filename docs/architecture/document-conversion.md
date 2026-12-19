@@ -570,11 +570,12 @@ For bulk document conversions triggered via the right-click context menu (`Zocra
    - Dispatches the frozen mode of the accepted estimate as `datalab_mode`; the backend resolves it once before the item loop (`batch_req.datalab_mode or get_datalab_processing_mode(...)`) and passes `options={"mode": effective_mode}` to `convert_with`, so a concurrent preference change cannot alter the mode of remaining items.
    - Prompts user confirmation showing separate breakdowns: `• To Convert: N PDF document(s) (X pages, ~$Y USD)` and `• To Convert: M non-PDF document(s) (via Fallback Engine)`.
 3. **3-Way Library Partitioning & Fast Batch Indexing (`POST /batch-index`)**:
-   - `GET /library/conversion-status` partitions the library into three explicit states:
-     - `indexed_count`: Documents with Markdown bundles already embedded in the active Chroma collection.
-     - `pending_index_count`: Documents converted to Markdown bundles on disk but not yet embedded in the active vector collection (e.g. after switching embedding models).
-     - `unconverted_count`: Raw library documents with no Markdown bundles.
-   - Modal provides a direct `[ Index Y Pending Document(s) ]` action powered by `POST /batch-index` SSE stream, embedding cached documents in mini-batches (batch_size = 8) without re-running OCR conversions.
+   - Scope: attachment documents surfaced by library conversion status; Zotero notes are materialized and indexed by Zotero sync/startup sweeps and direct note ingestion, not this modal.
+   - `GET /library/conversion-status` partitions those attachment documents into three explicit states:
+     - `indexed_count`: Attachment documents with Markdown bundles already embedded in the active Chroma collection.
+     - `pending_index_count`: Attachment documents converted to Markdown bundles on disk but not yet embedded in the active vector collection (e.g. after switching embedding models).
+     - `unconverted_count`: Attachment documents with no Markdown bundles yet.
+   - Modal provides a direct `[ Index Y Pending Document(s) ]` action powered by `POST /batch-index` SSE stream, embedding cached attachment documents in mini-batches (batch_size = 8) without re-running OCR conversions. `/batch-index` has no note indexing path and skips explicit note keys; other explicit cached keys follow the existing generic path.
 4. **Library Conversion Status Modal**:
    - Accessible via the sidebar menu (`More Actions -> Library Conversion Status`).
    - Displays total converted vs. unconverted documents, an expandable list of unconverted files with search filtering, an engine selector, and direct conversion/indexing actions.
@@ -619,9 +620,9 @@ For extracted figures, diagrams, and plots in Markdown documents that lack descr
 | `POST` | `/rag/converter` | Update active converter ID, mode, and `datalab_non_pdf_fallback` in config |
 | `POST` | `/convert/{item_key}` | Re-convert an item with specified `converter_id`, replace bundle on success, and re-index vector store |
 | `POST` | `/batch-convert` | SSE stream for serial batch document conversions across multiple items (optional `datalab_mode`: `fast` / `balanced` / `accurate`; payloads carry `requested_mode` / `actual_mode` for Datalab) |
-| `POST` | `/batch-index` | SSE stream for fast chunking and vector embedding of pending cached documents without re-conversion |
+| `POST` | `/batch-index` | SSE stream for fast chunking and vector embedding of cached attachment Markdown documents from attachment discovery/pending flow (no note indexing path; explicit note keys skipped) without re-conversion |
 | `GET` | `/items/{item_key}/status` | Get item metadata, bundle status, and `failed_converters` mapping |
-| `GET` | `/library/conversion-status` | Single-query bulk summary of indexed, pending-index, and unconverted items across the entire library |
+| `GET` | `/library/conversion-status` | Single-query bulk summary of indexed, pending-index, and unconverted attachment documents across the entire library (notes excluded; sync-owned) |
 | `GET` | `/cost-estimate` | Pre-scan targeted items' PDF page counts and calculate estimated USD cost with non-PDF fallback routing (optional `mode` for Datalab per-mode pricing) |
 
 ---

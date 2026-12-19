@@ -1446,6 +1446,31 @@ class ZoteroDB:
                 note_html=row["noteHtml"],
             )
 
+    def is_note_key(self, item_key: str) -> bool:
+        """Return True if ``item_key`` belongs to any Zotero note, including trashed notes.
+
+        Args:
+            item_key: The alphanumeric Zotero item key to check.
+
+        Returns:
+            True when the key identifies a note row, regardless of whether the
+            note or its parent is in ``deletedItems``; False otherwise.
+        """
+        if not item_key:
+            return False
+        sql = """
+            SELECT 1
+            FROM items i
+            JOIN itemTypes it ON i.itemTypeID = it.itemTypeID
+            JOIN itemNotes n ON i.itemID = n.itemID
+            WHERE i.key = ?
+              AND it.typeName = 'note'
+            LIMIT 1
+        """
+        with _open_db(self._sqlite_path) as conn:
+            row = conn.execute(sql, (item_key,)).fetchone()
+        return row is not None
+
     def get_all_dois(self) -> set[str]:
         """Return a set of all normalized DOIs across active non-deleted items in the library."""
         with _open_db(self._sqlite_path) as conn:

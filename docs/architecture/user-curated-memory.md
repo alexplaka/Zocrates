@@ -62,7 +62,7 @@ Edits in Zotero are tracked via SHA-256 hashes stored in `conversion_meta.db`, p
 * If unchanged and the exact Chroma/FTS snapshot matches: returns the cached bundle and skips index work with **zero embeddings**.
 * If edited or the bundle is stale: refreshes the OKF bundle, verifies canonical bytes, and reconciles the note index through delete-and-rebuild. Non-empty rebuilds compute/validate embeddings before deleting old rows; empty or heading-only notes clear old rows.
 * If the bundle is already current but the exact Chroma/FTS snapshot mismatches (legacy/stale/partial index rows): skips bundle rewriting and still reconciles the note index through delete-and-rebuild.
-* On-demand `read_document`/`get_document_toc` resolution via `_resolve_bundle_dir` can materialize a missing bundle, but bundle-only toolkit resolution does not update the index itself; index reconciliation happens on the next sync/startup sweep or direct note sync (deferred writer bypasses converge then).
+* On-demand `read_document`/`get_document_toc` resolution via `_resolve_bundle_dir` can materialize a missing bundle, but bundle-only toolkit resolution does not update the index itself; index reconciliation happens on the next sync/startup sweep or direct note ingestion (this deferred writer converges then). Notes are refreshed and reconciled by sync/startup sweeps and direct note ingestion; `/batch-index` has no note indexing path and skips explicit note keys, and library conversion status is attachment-oriented.
 
 ---
 
