@@ -21,7 +21,7 @@ graph TD
         PDF -->|MarkItDown + pdfimages| MDConv[MarkItDownConverter]
         HTML -->|MarkItDown| MDConv
         MD -->|"Direct Read (<1ms)"| DirectRead[DirectReadConverter]
-        Note -->|"HTML-to-MD in RAM (<1ms)"| RAMConv[In-Memory HTML-to-MD]
+        Note -->|"HTML-to-MD + compose_note_bundle_document"| NoteConv[Materialize Note Bundle]
 
         MDConv --> Frontmatter[Inject OKF-0.2 YAML Frontmatter]
         DirectRead --> Frontmatter
@@ -30,12 +30,16 @@ graph TD
         SaveBundle --> ItemBundle["Item Bundle Directory: corpus/{key}/document.md"]
         SaveBundle --> ItemCatalog["Item Catalog: corpus/{key}/index.md"]
         SaveBundle --> MetaDB[("conversion_meta.db (WAL Mode)")]
+
+        NoteConv --> NoteBundle["Note Bundle Directory: corpus/{key}/document.md"]
+        NoteBundle --> MetaDB
     end
 
     subgraph "Downstream Processing & API"
         ItemBundle --> Chunker[Chunker & VectorStore / FTS Indexer]
+        NoteBundle --> NoteSync["Shared Note Sync: exact snapshot check,<br/>embed-before-delete rebuild, empty clear"]
+        NoteSync --> NoteIndexer[Note Chunker & VectorStore / FTS Indexer]
         MetaDB --> RootCatalog["Root index.md Catalog"]
-        RAMConv --> Chunker
     end
 ```
 
@@ -113,13 +117,13 @@ When attachment content type is `text/markdown` or `text/plain` (or has extensio
 * Reads content directly from disk in under 1ms, bypassing `MarkItDown`.
 * Stamps OKF-0.2 YAML frontmatter and registers metadata in `conversion_meta.db`.
 
-### 3.4. In-Memory Zotero Note Conversion
+### 3.4. Zotero Note Conversion & Bundle Materialization
 
 Zotero Notes (child notes and standalone notes) are stored as HTML strings in `zotero.sqlite`:
 
-* Processed via `convert_note_html_to_markdown(html_content)` directly in RAM (<1ms).
-* Uses BeautifulSoup (with regex fallback) to convert headings (`<h1>`–`<h6>`), paragraphs (`<p>`), lists (`<li>`), blockquotes (`<blockquote>`), code blocks (`<pre><code>`), and line breaks (`<br>`).
-* Bypasses disk caching and is passed directly to the vector chunker with `"is_note": True` metadata.
+* Body Markdown is produced via `convert_note_html_to_markdown(html_content)` (BeautifulSoup with regex fallback) covering headings (`<h1>`–`<h6>`), paragraphs (`<p>`), lists (`<li>`), blockquotes (`<blockquote>`), code blocks (`<pre><code>`), tables, links, horizontal rules, and line breaks (`<br>`).
+* Notes materialize first-class OKF disk bundles at `corpus/<note_key>/document.md` through `compose_note_bundle_document` / `materialize_note_bundle`, using canonical UTF-8 bytes (`write_bytes`/`read_bytes`) and the shared title rule `resolve_note_title` (empty/whitespace/`None` → `"Note"`).
+* Notes are indexed through the shared note sync path (`_sync_note_index` / `ingest_note_document`) rather than generic `ingest_document()`. Note chunks use the simplified source-span-aware note chunker (no figure/synthetic-caption extraction or stitching); their line spans are exact bundle-relative source spans in `document.md` coordinates, with frontmatter excluded and body chunks renumbered contiguously from zero.
 
 ### 3.5. Remote Multimodal Cloud OCR (`DatalabConverter`)
 
@@ -629,7 +633,7 @@ For extracted figures, diagrams, and plots in Markdown documents that lack descr
 | **PDF Attachment** | `<storage_dir>/<att_key>/<file>.pdf` | `Datalab / Docling / MarkItDown` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
 | **HTML Snapshot** | `<storage_dir>/<att_key>/<file>.html` | `MarkItDown / Docling` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
 | **Markdown / TXT** | `<storage_dir>/<att_key>/<file>.md` | `DirectReadConverter` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
-| **Zotero Note** | `zotero.sqlite` (`itemNotes`) | `convert_note_html_to_markdown` | *RAM only* | No | ChromaDB + SQLite FTS5 (`"is_note": True`) |
+| **Zotero Note** | `zotero.sqlite` (`itemNotes`) | `convert_note_html_to_markdown` → `compose_note_bundle_document` | `corpus/<note_key>/document.md` | Yes (OKF-0.2 note schema) | Shared note sync (exact snapshot skip / embed-before-delete rebuild / empty clear); ChromaDB + SQLite FTS5 (`"is_note": True`, exact bundle-relative source spans, `note_index_version`) |
 
 ---
 

@@ -9,15 +9,85 @@ Verifies:
 - Notes whose parent item is trashed are skipped before materialization.
 """
 
+import copy
 import sqlite3
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from zocrates.rag.document_processor import DocumentProcessor, materialize_note_bundle
-from zocrates.rag.library_syncer import LibrarySyncer
-from zocrates.rag.zotero_db import ZoteroDB
+from zocrates.rag.library_syncer import (
+    LibrarySyncer,
+    build_expected_note_index_record,
+    build_note_index_extra_metadata,
+)
+from zocrates.rag.zotero_db import ZoteroDB, ZoteroNote
+
+
+class _FakeNoteStore:
+    """Exact in-memory note store matching VectorStore snapshot/ingest semantics."""
+
+    def __init__(self) -> None:
+        self.rows: dict[str, dict] = {}
+        self.ingest_calls: list[tuple] = []
+        self.delete_calls: list[str] = []
+        self.snapshot_calls: list[str] = []
+        self.fail_snapshot_for: set[str] = set()
+        self.fail_ingest_for: set[str] = set()
+        self.fail_delete_for: set[str] = set()
+        self.lock = threading.Lock()
+
+    def get_all_item_keys(self) -> set[str]:
+        return set(self.rows.keys())
+
+    def get_note_index_snapshot(self, item_key: str) -> dict:
+        self.snapshot_calls.append(item_key)
+        with self.lock:
+            if item_key in self.fail_snapshot_for:
+                raise RuntimeError(f"snapshot read failed for {item_key}")
+            return copy.deepcopy(
+                self.rows.get(
+                    item_key,
+                    {"chroma_rows": [], "chunk_meta_rows": {}, "fts_rows": []},
+                )
+            )
+
+    def ingest_note_document(self, item_key, item_id, chunks, extra_metadata=None):
+        with self.lock:
+            if item_key in self.fail_ingest_for:
+                raise RuntimeError(f"ingest failed for {item_key}")
+            self.ingest_calls.append((item_key, item_id, chunks, extra_metadata))
+            expected = build_expected_note_index_record(
+                item_key, item_id, chunks, extra_metadata or {}
+            )
+            self.rows[item_key] = {
+                "chroma_rows": [
+                    {
+                        "id": chunk_id,
+                        "text_sha256": row["text_sha256"],
+                        "metadata": copy.deepcopy(row["metadata"]),
+                    }
+                    for chunk_id, row in expected["chroma_rows"].items()
+                ],
+                "chunk_meta_rows": copy.deepcopy(expected["chunk_meta_rows"]),
+                "fts_rows": list(expected["fts_rows"]),
+            }
+
+    def delete_document(self, item_key: str) -> None:
+        with self.lock:
+            if item_key in self.fail_delete_for:
+                raise RuntimeError(f"delete failed for {item_key}")
+            self.delete_calls.append(item_key)
+            self.rows.pop(item_key, None)
+
+    def seed_note_rows(self, note: ZoteroNote, chunks) -> None:
+        from zocrates.rag.document_processor import compose_note_bundle_document
+
+        parts = compose_note_bundle_document(note)
+        extra = build_note_index_extra_metadata(note, parts.title, parts.source_hash)
+        self.ingest_note_document(note.note_key, note.note_id, chunks, extra)
 
 _ZOTERO_SCHEMA = """
 CREATE TABLE items (
@@ -105,10 +175,9 @@ def mock_syncer_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     syncer.db = ZoteroDB(sqlite_path, storage_dir)
     syncer.processor = DocumentProcessor(cache_dir)
 
-    mock_store = MagicMock()
-    mock_store.fts_path = zotero_dir / "zocrates-data" / "fts_index.db"
-    mock_store.get_all_item_keys.return_value = set()
-    syncer.store = mock_store
+    store = _FakeNoteStore()
+    store.fts_path = zotero_dir / "zocrates-data" / "fts_index.db"
+    syncer.store = store
 
     return syncer, zotero_dir, cache_dir, sqlite_path
 
@@ -126,6 +195,7 @@ def test_startup_sweep_refreshes_edited_note_bundle(mock_syncer_environment):
 
     first = syncer.sync_metadata_staleness()
     assert first["notes_refreshed"] == 1
+    assert first["notes_indexed"] == 1
     doc_path = cache_dir / "NOTE_EDIT" / "document.md"
     assert "First version body." in doc_path.read_text(encoding="utf-8")
 
@@ -140,6 +210,7 @@ def test_startup_sweep_refreshes_edited_note_bundle(mock_syncer_environment):
     res = syncer.sync_metadata_staleness()
     assert res["notes_refreshed"] == 1
     assert res["notes_errored"] == 0
+    assert res["notes_indexed"] == 1
     assert "Second version body with additional text." in doc_path.read_text(encoding="utf-8")
 
 
@@ -161,6 +232,7 @@ def test_startup_sweep_refreshes_reparented_note_bundle(mock_syncer_environment)
 
     first = syncer.sync_metadata_staleness()
     assert first["notes_refreshed"] == 1
+    assert first["notes_indexed"] == 1
     doc_path = cache_dir / "NOTE_REPARENT" / "document.md"
     assert 'parent_item_key: ""' in doc_path.read_text(encoding="utf-8")
     assert syncer.processor.get_metadata("NOTE_REPARENT")["parent_item_key"] is None
@@ -177,6 +249,7 @@ def test_startup_sweep_refreshes_reparented_note_bundle(mock_syncer_environment)
     res = syncer.sync_metadata_staleness()
     assert res["notes_refreshed"] == 1
     assert res["notes_errored"] == 0
+    assert res["notes_indexed"] == 1
     assert 'parent_item_key: "PARENT_KEY"' in doc_path.read_text(encoding="utf-8")
     assert syncer.processor.get_metadata("NOTE_REPARENT")["parent_item_key"] == "PARENT_KEY"
 
@@ -211,6 +284,7 @@ def test_startup_sweep_materializes_missing_note_bundle(mock_syncer_environment)
     res = syncer.sync_metadata_staleness()
     assert res["notes_refreshed"] == 2
     assert res["notes_errored"] == 0
+    assert res["notes_indexed"] == 2
     assert "Never materialized body." in (cache_dir / "NOTE_MISSING" / "document.md").read_text(
         encoding="utf-8"
     )
@@ -239,6 +313,7 @@ def test_startup_sweep_skips_unchanged_notes(mock_syncer_environment):
 
     first = syncer.sync_metadata_staleness()
     assert first["notes_refreshed"] == 2
+    assert first["notes_indexed"] == 2
     doc_a = cache_dir / "NOTE_A" / "document.md"
     doc_b = cache_dir / "NOTE_B" / "document.md"
     mtime_a = doc_a.stat().st_mtime_ns
@@ -248,6 +323,9 @@ def test_startup_sweep_skips_unchanged_notes(mock_syncer_environment):
     assert second["notes_refreshed"] == 0
     assert second["notes_skipped"] == 2
     assert second["notes_errored"] == 0
+    assert second["notes_indexed"] == 0
+    assert second["notes_index_skipped"] == 2
+    assert len(syncer.store.ingest_calls) == 2
     assert doc_a.stat().st_mtime_ns == mtime_a
     assert doc_b.stat().st_mtime_ns == mtime_b
 
@@ -285,8 +363,11 @@ def test_startup_sweep_isolates_note_failures(mock_syncer_environment, monkeypat
 
     assert res["notes_refreshed"] == 1
     assert res["notes_errored"] == 1
+    assert res["notes_indexed"] == 1
+    assert res["notes_index_errored"] == 0
     assert (cache_dir / "NOTE_GOOD" / "document.md").exists()
     assert not (cache_dir / "NOTE_BAD" / "document.md").exists()
+    assert [call[0] for call in syncer.store.ingest_calls] == ["NOTE_GOOD"]
 
 
 def test_startup_sweep_skips_trashed_notes_and_missing_db(mock_syncer_environment):
@@ -310,6 +391,7 @@ def test_startup_sweep_skips_trashed_notes_and_missing_db(mock_syncer_environmen
 
     res = syncer.sync_metadata_staleness()
     assert res["notes_refreshed"] == 1
+    assert res["notes_indexed"] == 1
     assert (cache_dir / "NOTE_LIVE" / "document.md").exists()
     assert not (cache_dir / "NOTE_TRASHED").exists()
 
@@ -318,7 +400,19 @@ def test_startup_sweep_skips_trashed_notes_and_missing_db(mock_syncer_environmen
     assert res_no_db["notes_refreshed"] == 0
     assert res_no_db["notes_skipped"] == 0
     assert res_no_db["notes_errored"] == 0
-    assert syncer.refresh_note_bundles() == {"refreshed": 0, "skipped": 0, "errored": 0}
+    assert res_no_db["notes_indexed"] == 0
+    assert res_no_db["notes_cleared"] == 0
+    assert res_no_db["notes_index_skipped"] == 0
+    assert res_no_db["notes_index_errored"] == 0
+    assert syncer.refresh_note_bundles() == {
+        "refreshed": 0,
+        "skipped": 0,
+        "errored": 0,
+        "indexed": 0,
+        "cleared": 0,
+        "index_skipped": 0,
+        "index_errored": 0,
+    }
 
 
 def test_startup_sweep_skips_notes_under_trashed_parent(mock_syncer_environment):
@@ -351,7 +445,139 @@ def test_startup_sweep_skips_notes_under_trashed_parent(mock_syncer_environment)
     assert res["notes_refreshed"] == 1
     assert res["notes_skipped"] == 0
     assert res["notes_errored"] == 0
+    assert res["notes_indexed"] == 1
     assert "orphans_cleaned" not in res
     assert (cache_dir / "NOTE_LIVE" / "document.md").exists()
     assert not (cache_dir / "NOTE_ORPHAN_CHILD").exists()
     assert syncer.processor.get_metadata("NOTE_ORPHAN_CHILD") is None
+
+
+# ---------------------------------------------------------------------------
+# Startup sweep note re-index additions (Work Unit 3)
+# ---------------------------------------------------------------------------
+
+
+def test_startup_sweep_edit_reindexes_note_chunks(mock_syncer_environment):
+    """Editing a note's HTML on the startup sweep refreshes bundle and index rows."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_EDIT", "Sweep Edit", "<p>First swphrase.</p>")
+    first = syncer.sync_metadata_staleness()
+    assert first["notes_refreshed"] == 1
+    assert first["notes_indexed"] == 1
+    snap1 = syncer.store.get_note_index_snapshot("SW_EDIT")
+    assert snap1["chroma_rows"]
+
+    _add_zotero_note(sqlite_path, 10, "SW_EDIT", "Sweep Edit", "<p>Second newphrase.</p>")
+    second = syncer.sync_metadata_staleness()
+    assert second["notes_refreshed"] == 1
+    assert second["notes_indexed"] == 1
+    snap2 = syncer.store.get_note_index_snapshot("SW_EDIT")
+    assert snap2["chroma_rows"] != snap1["chroma_rows"]
+    assert snap2["chunk_meta_rows"]["SW_EDIT::0"]["chunk_type"] == "text"
+
+
+def test_startup_sweep_second_run_skips_index_with_zero_store_writes(mock_syncer_environment):
+    """Second startup sweep skips both bundle refresh and note index writes."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_SKIP", "Sweep Skip", "<p>Stable body.</p>")
+    first = syncer.sync_metadata_staleness()
+    assert first["notes_indexed"] == 1
+    ingest_count = len(syncer.store.ingest_calls)
+    snapshot_calls = len(syncer.store.snapshot_calls)
+
+    second = syncer.sync_metadata_staleness()
+    assert second["notes_refreshed"] == 0
+    assert second["notes_skipped"] == 1
+    assert second["notes_indexed"] == 0
+    assert second["notes_index_skipped"] == 1
+    assert len(syncer.store.ingest_calls) == ingest_count
+    assert len(syncer.store.snapshot_calls) == snapshot_calls + 1
+
+
+def test_startup_sweep_legacy_note_reindexes_once_and_skips_after(mock_syncer_environment):
+    """A legacy note row missing note metadata reindexes once, then skips."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_LEGACY", "Legacy", "<p>Legacy body.</p>")
+    note = syncer.db.get_note_by_key("SW_LEGACY")
+    materialize_note_bundle(note, syncer)
+    syncer.store.rows["SW_LEGACY"] = {
+        "chroma_rows": [
+            {"id": "SW_LEGACY::0", "text_sha256": "old", "metadata": {"item_key": "SW_LEGACY"}}
+        ],
+        "chunk_meta_rows": {"SW_LEGACY::0": {"chunk_id": "SW_LEGACY::0", "item_key": "SW_LEGACY"}},
+        "fts_rows": [("SW_LEGACY::0", "SW_LEGACY", "old")],
+    }
+    first = syncer.sync_metadata_staleness()
+    assert first["notes_skipped"] == 1
+    assert first["notes_indexed"] == 1
+    assert len(syncer.store.ingest_calls) == 1
+    second = syncer.sync_metadata_staleness()
+    assert second["notes_indexed"] == 0
+    assert second["notes_index_skipped"] == 1
+    assert len(syncer.store.ingest_calls) == 1
+
+
+def test_startup_sweep_bundle_failure_preserves_old_index_rows(
+    mock_syncer_environment, monkeypatch
+):
+    """Bundle materialization failure on the sweep preserves previously indexed rows."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_FAIL", "Sweep Fail", "<p>Old indexed body.</p>")
+    assert syncer.sync_metadata_staleness()["notes_indexed"] == 1
+    old_rows = syncer.store.rows["SW_FAIL"]
+    ingest_count = len(syncer.store.ingest_calls)
+
+    _add_zotero_note(sqlite_path, 10, "SW_FAIL", "Sweep Fail", "<p>New failed body.</p>")
+
+    def _fail(*args, **kwargs):
+        raise RuntimeError("sweep materialize failure")
+
+    monkeypatch.setattr("zocrates.rag.library_syncer.materialize_note_bundle", _fail)
+    res = syncer.sync_metadata_staleness()
+    assert res["notes_errored"] == 1
+    assert res["notes_index_errored"] == 0
+    assert syncer.store.rows["SW_FAIL"] == old_rows
+    assert len(syncer.store.ingest_calls) == ingest_count
+
+
+def test_startup_sweep_cancellation_stops_remaining_notes(mock_syncer_environment):
+    """Cancellation during initial note reindex leaves remaining notes untouched."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_C1", "Cancel One", "<p>Cancel one body.</p>")
+    _add_zotero_note(sqlite_path, 11, "SW_C2", "Cancel Two", "<p>Cancel two body.</p>")
+    polls = {"count": 0}
+
+    def cancel_check() -> bool:
+        polls["count"] += 1
+        return polls["count"] > 2
+
+    res = syncer.sync_metadata_staleness(cancel_check=cancel_check)
+    assert res["notes_refreshed"] == 1
+    assert res["notes_indexed"] == 1
+    assert (cache_dir / "SW_C1" / "document.md").exists()
+    assert not (cache_dir / "SW_C2" / "document.md").exists()
+    assert "SW_C2" not in syncer.store.rows
+
+    resumed = syncer.sync_metadata_staleness()
+    assert resumed["notes_refreshed"] == 1
+    assert resumed["notes_indexed"] == 1
+    assert "SW_C2" in syncer.store.rows
+
+
+def test_startup_sweep_purge_race_no_resurrection(mock_syncer_environment, monkeypatch):
+    """A purged/inactive note is skipped by the sweep and its rows are not resurrected."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(sqlite_path, 10, "SW_PURGE", "Purge Race", "<p>Purge body.</p>")
+    assert syncer.sync_metadata_staleness()["notes_indexed"] == 1
+    stale_note = syncer.db.get_note_by_key("SW_PURGE")
+    _mark_deleted(sqlite_path, 10)
+    syncer.purge_item("SW_PURGE", regenerate_index=False)
+    assert "SW_PURGE" not in syncer.store.rows
+    assert not (cache_dir / "SW_PURGE").exists()
+
+    # Simulate a sweep that pre-fetched the note list before purge.
+    monkeypatch.setattr(syncer.db, "get_all_notes", lambda: [stale_note])
+    res = syncer.refresh_note_bundles()
+    assert res["indexed"] == 0
+    assert "SW_PURGE" not in syncer.store.rows
+    assert not (cache_dir / "SW_PURGE").exists()
