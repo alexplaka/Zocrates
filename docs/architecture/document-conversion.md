@@ -21,7 +21,7 @@ graph TD
         PDF -->|MarkItDown + pdfimages| MDConv[MarkItDownConverter]
         HTML -->|MarkItDown| MDConv
         MD -->|"Direct Read (<1ms)"| DirectRead[DirectReadConverter]
-        Note -->|"HTML-to-MD in RAM (<1ms)"| RAMConv[In-Memory HTML-to-MD]
+        Note -->|"HTML-to-MD + compose_note_bundle_document"| NoteConv[Materialize Note Bundle]
 
         MDConv --> Frontmatter[Inject OKF-0.2 YAML Frontmatter]
         DirectRead --> Frontmatter
@@ -30,12 +30,16 @@ graph TD
         SaveBundle --> ItemBundle["Item Bundle Directory: corpus/{key}/document.md"]
         SaveBundle --> ItemCatalog["Item Catalog: corpus/{key}/index.md"]
         SaveBundle --> MetaDB[("conversion_meta.db (WAL Mode)")]
+
+        NoteConv --> NoteBundle["Note Bundle Directory: corpus/{key}/document.md"]
+        NoteBundle --> MetaDB
     end
 
     subgraph "Downstream Processing & API"
         ItemBundle --> Chunker[Chunker & VectorStore / FTS Indexer]
+        NoteBundle --> NoteSync["Shared Note Sync: exact snapshot check,<br/>embed-before-delete rebuild, empty clear"]
+        NoteSync --> NoteIndexer[Note Chunker & VectorStore / FTS Indexer]
         MetaDB --> RootCatalog["Root index.md Catalog"]
-        RAMConv --> Chunker
     end
 ```
 
@@ -113,13 +117,13 @@ When attachment content type is `text/markdown` or `text/plain` (or has extensio
 * Reads content directly from disk in under 1ms, bypassing `MarkItDown`.
 * Stamps OKF-0.2 YAML frontmatter and registers metadata in `conversion_meta.db`.
 
-### 3.4. In-Memory Zotero Note Conversion
+### 3.4. Zotero Note Conversion & Bundle Materialization
 
 Zotero Notes (child notes and standalone notes) are stored as HTML strings in `zotero.sqlite`:
 
-* Processed via `convert_note_html_to_markdown(html_content)` directly in RAM (<1ms).
-* Uses BeautifulSoup (with regex fallback) to convert headings (`<h1>`–`<h6>`), paragraphs (`<p>`), lists (`<li>`), blockquotes (`<blockquote>`), code blocks (`<pre><code>`), and line breaks (`<br>`).
-* Bypasses disk caching and is passed directly to the vector chunker with `"is_note": True` metadata.
+* Body Markdown is produced via `convert_note_html_to_markdown(html_content)` (BeautifulSoup with regex fallback) covering headings (`<h1>`–`<h6>`), paragraphs (`<p>`), lists (`<li>`), blockquotes (`<blockquote>`), code blocks (`<pre><code>`), tables, links, horizontal rules, and line breaks (`<br>`).
+* Notes materialize first-class OKF disk bundles at `corpus/<note_key>/document.md` through `compose_note_bundle_document` / `materialize_note_bundle`, using canonical UTF-8 bytes (`write_bytes`/`read_bytes`) and the shared title rule `resolve_note_title` (empty/whitespace/`None` → `"Note"`).
+* Notes are indexed through the shared note sync path (`_sync_note_index` / `ingest_note_document`) rather than generic `ingest_document()`. Note chunks use the simplified source-span-aware note chunker (no figure/synthetic-caption extraction or stitching); their line spans are exact bundle-relative source spans in `document.md` coordinates, with frontmatter excluded and body chunks renumbered contiguously from zero.
 
 ### 3.5. Remote Multimodal Cloud OCR (`DatalabConverter`)
 
@@ -566,11 +570,12 @@ For bulk document conversions triggered via the right-click context menu (`Zocra
    - Dispatches the frozen mode of the accepted estimate as `datalab_mode`; the backend resolves it once before the item loop (`batch_req.datalab_mode or get_datalab_processing_mode(...)`) and passes `options={"mode": effective_mode}` to `convert_with`, so a concurrent preference change cannot alter the mode of remaining items.
    - Prompts user confirmation showing separate breakdowns: `• To Convert: N PDF document(s) (X pages, ~$Y USD)` and `• To Convert: M non-PDF document(s) (via Fallback Engine)`.
 3. **3-Way Library Partitioning & Fast Batch Indexing (`POST /batch-index`)**:
-   - `GET /library/conversion-status` partitions the library into three explicit states:
-     - `indexed_count`: Documents with Markdown bundles already embedded in the active Chroma collection.
-     - `pending_index_count`: Documents converted to Markdown bundles on disk but not yet embedded in the active vector collection (e.g. after switching embedding models).
-     - `unconverted_count`: Raw library documents with no Markdown bundles.
-   - Modal provides a direct `[ Index Y Pending Document(s) ]` action powered by `POST /batch-index` SSE stream, embedding cached documents in mini-batches (batch_size = 8) without re-running OCR conversions.
+   - Scope: attachment documents surfaced by library conversion status; Zotero notes are materialized and indexed by Zotero sync/startup sweeps and direct note ingestion, not this modal.
+   - `GET /library/conversion-status` partitions those attachment documents into three explicit states:
+     - `indexed_count`: Attachment documents with Markdown bundles already embedded in the active Chroma collection.
+     - `pending_index_count`: Attachment documents converted to Markdown bundles on disk but not yet embedded in the active vector collection (e.g. after switching embedding models).
+     - `unconverted_count`: Attachment documents with no Markdown bundles yet.
+   - Modal provides a direct `[ Index Y Pending Document(s) ]` action powered by `POST /batch-index` SSE stream, embedding cached attachment documents in mini-batches (batch_size = 8) without re-running OCR conversions. `/batch-index` has no note indexing path and skips explicit note keys; other explicit cached keys follow the existing generic path.
 4. **Library Conversion Status Modal**:
    - Accessible via the sidebar menu (`More Actions -> Library Conversion Status`).
    - Displays total converted vs. unconverted documents, an expandable list of unconverted files with search filtering, an engine selector, and direct conversion/indexing actions.
@@ -615,9 +620,9 @@ For extracted figures, diagrams, and plots in Markdown documents that lack descr
 | `POST` | `/rag/converter` | Update active converter ID, mode, and `datalab_non_pdf_fallback` in config |
 | `POST` | `/convert/{item_key}` | Re-convert an item with specified `converter_id`, replace bundle on success, and re-index vector store |
 | `POST` | `/batch-convert` | SSE stream for serial batch document conversions across multiple items (optional `datalab_mode`: `fast` / `balanced` / `accurate`; payloads carry `requested_mode` / `actual_mode` for Datalab) |
-| `POST` | `/batch-index` | SSE stream for fast chunking and vector embedding of pending cached documents without re-conversion |
+| `POST` | `/batch-index` | SSE stream for fast chunking and vector embedding of cached attachment Markdown documents from attachment discovery/pending flow (no note indexing path; explicit note keys skipped) without re-conversion |
 | `GET` | `/items/{item_key}/status` | Get item metadata, bundle status, and `failed_converters` mapping |
-| `GET` | `/library/conversion-status` | Single-query bulk summary of indexed, pending-index, and unconverted items across the entire library |
+| `GET` | `/library/conversion-status` | Single-query bulk summary of indexed, pending-index, and unconverted attachment documents across the entire library (notes excluded; sync-owned) |
 | `GET` | `/cost-estimate` | Pre-scan targeted items' PDF page counts and calculate estimated USD cost with non-PDF fallback routing (optional `mode` for Datalab per-mode pricing) |
 
 ---
@@ -629,7 +634,7 @@ For extracted figures, diagrams, and plots in Markdown documents that lack descr
 | **PDF Attachment** | `<storage_dir>/<att_key>/<file>.pdf` | `Datalab / Docling / MarkItDown` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
 | **HTML Snapshot** | `<storage_dir>/<att_key>/<file>.html` | `MarkItDown / Docling` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
 | **Markdown / TXT** | `<storage_dir>/<att_key>/<file>.md` | `DirectReadConverter` | `corpus/<att_key>/document.md` | Yes (OKF-0.2) | ChromaDB + SQLite FTS5 |
-| **Zotero Note** | `zotero.sqlite` (`itemNotes`) | `convert_note_html_to_markdown` | *RAM only* | No | ChromaDB + SQLite FTS5 (`"is_note": True`) |
+| **Zotero Note** | `zotero.sqlite` (`itemNotes`) | `convert_note_html_to_markdown` → `compose_note_bundle_document` | `corpus/<note_key>/document.md` | Yes (OKF-0.2 note schema) | Shared note sync (exact snapshot skip / embed-before-delete rebuild / empty clear); ChromaDB + SQLite FTS5 (`"is_note": True`, exact bundle-relative source spans, `note_index_version`) |
 
 ---
 

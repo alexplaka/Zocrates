@@ -44,6 +44,9 @@ from zocrates.config import (
     get_vlm_max_images_per_doc,
     get_vlm_timeout_seconds,
 )
+from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
+
+suppress_litellm_debug_info()
 
 logger = logging.getLogger(__name__)
 

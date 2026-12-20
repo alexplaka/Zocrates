@@ -167,6 +167,9 @@ async def predict_next_user_prompt(
     latency, token usage, cost, status and suggestion of the call.
     """
     import litellm
+    from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
+
+    suppress_litellm_debug_info()
 
     if telemetry_out is not None:
         telemetry_out.clear()

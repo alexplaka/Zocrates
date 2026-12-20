@@ -216,6 +216,13 @@ def test_library_syncer_sync_metadata_staleness(mock_syncer_environment):
     assert res["updated"] == 1
     assert res["skipped"] == 0
     assert res["errored"] == 0
+    assert res["notes_refreshed"] == 0
+    assert res["notes_skipped"] == 0
+    assert res["notes_errored"] == 0
+    assert res["notes_indexed"] == 0
+    assert res["notes_cleared"] == 0
+    assert res["notes_index_skipped"] == 0
+    assert res["notes_index_errored"] == 0
 
     assert "Stale Article Fresh Title" in doc_stale.read_text(encoding="utf-8")
     assert "Fresh Article Title" in doc_fresh.read_text(encoding="utf-8")
@@ -240,6 +247,9 @@ async def test_library_syncer_full_sync_includes_metadata_refreshed(mock_syncer_
     summary = await syncer.full_sync()
 
     assert syncer.sync_metadata_staleness.called
+    staleness_cancel = syncer.sync_metadata_staleness.call_args.kwargs["cancel_check"]
+    assert callable(staleness_cancel)
+    assert staleness_cancel() is False
     assert "metadata_refreshed" in summary
     assert summary["metadata_refreshed"] == 3
 

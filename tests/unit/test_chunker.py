@@ -1,3 +1,5 @@
+import pytest
+
 """Unit tests for the Markdown chunking pipeline."""
 
 from zocrates.rag.chunker import chunk_markdown
@@ -722,3 +724,572 @@ def test_chunk_markdown_line_numbers_aligned_with_toc():
 
 
 
+
+
+# ---------------------------------------------------------------------------
+# Source-span-aware note chunking
+# ---------------------------------------------------------------------------
+
+from zocrates.rag.chunker import (  # noqa: E402
+    ChunkSpanError,
+    _SourceSegment,
+    chunk_note_bundle_document,
+)
+from zocrates.rag.document_processor import (  # noqa: E402
+    compose_note_bundle_document,
+    convert_note_html_to_markdown,
+    note_html_hash,
+)
+from zocrates.rag.line_indexer import LineIndex  # noqa: E402
+from zocrates.rag.zotero_db import ZoteroNote  # noqa: E402
+
+
+def _manual_note_doc(title: str, body: str) -> tuple[str, str]:
+    """Build a note bundle document with canonical frontmatter and header."""
+    # Use the real composer to ensure frontmatter format matches production.
+    note = ZoteroNote(
+        note_id=1,
+        note_key="NOTECHTEST",
+        parent_item_id=None,
+        parent_item_key=None,
+        title=title,
+        note_html="",  # supplied body used instead
+    )
+    parts = compose_note_bundle_document(note, markdown=body)
+    return parts.full_doc, parts.body_markdown
+
+
+def _assert_exact_chunk_spans(full_doc: str, chunks) -> None:
+    line_index = LineIndex(full_doc)
+    for chunk in chunks:
+        assert chunk.source_char_start is not None
+        assert chunk.source_char_end is not None
+        assert 0 <= chunk.source_char_start < chunk.source_char_end <= len(full_doc)
+        assert full_doc[chunk.source_char_start : chunk.source_char_end] == chunk.text
+        expected_lines = line_index.span_to_lines(
+            chunk.source_char_start, chunk.source_char_end
+        )
+        assert (chunk.line_start, chunk.line_end) == expected_lines
+
+
+def test_note_chunk_spans_frontmatter_title_body_collision():
+    title = "Collision Title"
+    body = (
+        "# Collision Title\n\n"
+        "Collision Title appears in body text.\n\n"
+        "Collision Title also appears again."
+    )
+    full_doc, _ = _manual_note_doc(title, body)
+    chunks = chunk_note_bundle_document(full_doc, document_title=title, max_chars=50, overlap_chars=0)
+    assert chunks
+    assert all("item_key:" not in chunk.text for chunk in chunks)
+    assert chunks[0].heading_path == [title]
+    assert chunks[0].text == "Collision Title appears in body text."
+    body_occ = full_doc.index("Collision Title appears in body text.")
+    assert chunks[0].source_char_start == body_occ
+    assert chunks[0].source_char_end == body_occ + len("Collision Title appears in body text.")
+    assert chunks[1].text == "Collision Title also appears again."
+    assert chunks[1].source_char_start == full_doc.index("Collision Title also appears again.")
+    # Frontmatter occurrence must never be selected for body spans.
+    fm_title_pos = full_doc.index(f'title: "{title}"')
+    assert chunks[0].source_char_start > fm_title_pos
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_repeated_and_overlapping_paragraphs():
+    para = "Repeated paragraph content."
+    body = f"{para}\n\n{para}\n\n{para}"
+    full_doc, _ = _manual_note_doc("Repeated", body)
+    chunks = chunk_note_bundle_document(
+        full_doc,
+        document_title="Repeated",
+        max_chars=len(para) * 2 + 4,
+        overlap_chars=len(para),
+    )
+    assert len(chunks) == 2
+    first_pos = full_doc.index(para)
+    second_pos = full_doc.index(para, first_pos + 1)
+    third_pos = full_doc.index(para, second_pos + 1)
+    assert chunks[0].source_char_start == first_pos
+    assert chunks[0].source_char_end == second_pos + len(para)
+    assert chunks[1].source_char_start == second_pos
+    assert chunks[1].source_char_end == third_pos + len(para)
+    # Overlap interval is exact repeated paragraph source range.
+    overlap_start = chunks[1].source_char_start
+    overlap_end = chunks[0].source_char_end
+    assert full_doc[overlap_start:overlap_end] == para
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_note_converter_blocks_and_duplicate_headings():
+    html = (
+        "<h2>Section</h2>"
+        "<p>Intro sentence.</p>"
+        "<ul><li>Item one</li><li>Item two</li></ul>"
+        "<blockquote><p>Quoted words</p></blockquote>"
+        "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"
+        '<p><a href="https://example.org">Link label</a></p>'
+        "<hr/>"
+        "<h2>Section</h2>"
+        "<p>Second section body.</p>"
+    )
+    body = convert_note_html_to_markdown(html)
+    full_doc, _ = _manual_note_doc("Blocks Note", body)
+    chunks = chunk_note_bundle_document(full_doc, document_title="Blocks Note", max_chars=500, overlap_chars=0)
+    texts = [chunk.text for chunk in chunks]
+    assert any("Intro sentence." in t for t in texts)
+    assert any("- Item one" in t and "- Item two" in t for t in texts)
+    assert any("> Quoted words" in t for t in texts)
+    assert any("| A | B |" in t and "| --- | --- |" in t for t in texts)
+    assert any("[Link label](https://example.org)" in t for t in texts)
+    hr_pos = full_doc.index("\n\n---\n\n") + 2
+    assert any(c.source_char_start <= hr_pos < c.source_char_end and "---" in c.text for c in chunks)
+    section_chunks = [c for c in chunks if "Second section body." in c.text]
+    assert len(section_chunks) == 1
+    assert section_chunks[0].heading_path[-1] == "Section"
+    # Duplicate headings share the same logical path but map to distinct source spans.
+    intro_chunk = next(c for c in chunks if "Intro sentence." in c.text)
+    assert intro_chunk.heading_path[-1] == "Section"
+    assert intro_chunk.source_char_start < section_chunks[0].source_char_start
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_hr_body_hr_classified_as_text():
+    from zocrates.rag.chunker import determine_chunk_type
+
+    body = convert_note_html_to_markdown("<hr/><p>unique body</p><hr/>")
+    assert body == "---\n\nunique body\n\n---"
+    # The generic classifier treats leading --- as frontmatter; note chunking
+    # must remap it because note frontmatter was already stripped.
+    assert determine_chunk_type(body) == "frontmatter"
+    full_doc, _ = _manual_note_doc("HR Note", body)
+    chunks = chunk_note_bundle_document(
+        full_doc, document_title="HR Note", max_chars=500, overlap_chars=0
+    )
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk.chunk_type == "text"
+    assert chunk.chunk_type != "frontmatter"
+    assert chunk.text == body
+    expected_start = full_doc.index(body)
+    assert chunk.source_char_start == expected_start
+    assert chunk.source_char_end == expected_start + len(body)
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_fenced_code_placeholders_and_fake_headings():
+    body = (
+        "# Real Header\n\n"
+        "Before code paragraph.\n\n"
+        "```python\n"
+        "# Fake Header Inside Code\n"
+        "__CODE_BLOCK_0__\n"
+        "__SEMANTIC_FIGURE_0__\n"
+        "print('ok')\n"
+        "```\n\n"
+        "After code paragraph.\n\n"
+        "## Second Real Header\n\n"
+        "Final paragraph."
+    )
+    full_doc, _ = _manual_note_doc("Fence Note", body)
+    chunks = chunk_note_bundle_document(full_doc, document_title="Fence Note", max_chars=500, overlap_chars=0)
+    code_chunks = [c for c in chunks if c.chunk_type == "code"]
+    assert len(code_chunks) == 1
+    code_chunk = code_chunks[0]
+    assert "# Fake Header Inside Code" in code_chunk.text
+    assert "__CODE_BLOCK_0__" in code_chunk.text
+    assert "__SEMANTIC_FIGURE_0__" in code_chunk.text
+    assert all("Fake Header Inside Code" not in c.heading_str for c in chunks)
+    assert any(c.heading_path == ["Real Header", "Second Real Header"] for c in chunks)
+    fake_header_line = full_doc.index("# Fake Header Inside Code")
+    assert not any(
+        c.heading_path and c.heading_path[-1] == "Fake Header Inside Code" for c in chunks
+    )
+    assert code_chunk.source_char_start == full_doc.index("```python")
+    assert code_chunk.source_char_end == full_doc.index("```\n\nAfter code") + 3
+    assert fake_header_line in range(code_chunk.source_char_start, code_chunk.source_char_end)
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_hard_sliced_long_prose_with_overlap():
+    long_prose = "x" * 250
+    full_doc, _ = _manual_note_doc("Long", f"# Long\n\n{long_prose}")
+    body_start = full_doc.index(long_prose)
+    chunks = chunk_note_bundle_document(
+        full_doc, document_title="Long", max_chars=100, overlap_chars=20
+    )
+    assert len(chunks) == 3
+    assert chunks[0].source_char_start == body_start
+    assert chunks[0].source_char_end == body_start + 100
+    assert chunks[1].source_char_start == body_start + 80
+    assert chunks[1].source_char_end == body_start + 180
+    assert chunks[2].source_char_start == body_start + 160
+    assert chunks[2].source_char_end == body_start + 250
+    assert chunks[0].source_char_end - chunks[1].source_char_start == 20
+    assert chunks[1].source_char_end - chunks[2].source_char_start == 20
+    assert chunks[0].text == "x" * 100
+    assert chunks[2].text == "x" * 90
+    _assert_exact_chunk_spans(full_doc, chunks)
+    # Valid overlap produces contiguous overlapping coverage with no omitted text.
+    cursor = body_start
+    for chunk in chunks:
+        assert chunk.source_char_start <= cursor
+        cursor = max(cursor, chunk.source_char_end)
+    assert cursor == body_start + len(long_prose)
+
+
+def test_note_chunk_hard_split_negative_overlap_rejected():
+    from zocrates.rag.chunker import (
+        _hard_slice_source_segment,
+        _merge_source_segments,
+        _split_note_segment,
+    )
+
+    long_prose = "y" * 250
+    full_doc, _ = _manual_note_doc("Negative", f"# Negative\n\n{long_prose}")
+    body_start = full_doc.index(long_prose)
+    with pytest.raises(ValueError, match="non-negative"):
+        chunk_note_bundle_document(
+            full_doc, document_title="Negative", max_chars=100, overlap_chars=-20
+        )
+
+    segment = _SourceSegment(long_prose, body_start, body_start + len(long_prose))
+    with pytest.raises(ValueError, match="non-negative"):
+        _hard_slice_source_segment(full_doc, segment, 100, -20)
+    with pytest.raises(ValueError, match="non-negative"):
+        _split_note_segment(full_doc, segment, 100, -20, False)
+    with pytest.raises(ValueError, match="non-negative"):
+        _merge_source_segments(full_doc, [segment], 100, -20, lambda token: [token])
+
+    # Valid overlap >= 0 covers the full source range exactly with requested overlap.
+    for overlap in (0, 20):
+        chunks = chunk_note_bundle_document(
+            full_doc,
+            document_title="Negative",
+            max_chars=100,
+            overlap_chars=overlap,
+        )
+        assert chunks[0].source_char_start == body_start
+        assert chunks[-1].source_char_end == body_start + len(long_prose)
+        for prev, nxt in zip(chunks, chunks[1:], strict=False):
+            assert nxt.source_char_start <= prev.source_char_end
+            assert prev.source_char_end - nxt.source_char_start == overlap
+        _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_raw_figure_html_treated_as_plain_text():
+    figure_block = (
+        '<figure data-type="image">\n'
+        '![Alt](images/fig.png)\n'
+        '<synthetic_caption data-source="vlm">Cap text</synthetic_caption>\n'
+        "</figure>"
+    )
+    body = f"Before figure paragraph.\n\n{figure_block}\n\nAfter figure paragraph."
+    full_doc, _ = _manual_note_doc("Raw Figure", body)
+    chunks = chunk_note_bundle_document(full_doc, document_title="Raw Figure", max_chars=140, overlap_chars=0)
+    figure_chunk = next(c for c in chunks if "<figure" in c.text)
+    assert figure_chunk.chunk_type == "text"
+    assert figure_chunk.text == figure_block
+    assert "<synthetic_caption" in figure_chunk.text
+    assert "</figure>" in figure_chunk.text
+    assert "![Alt](images/fig.png)" in figure_chunk.text
+    assert figure_chunk.image_path is None
+    assert figure_chunk.caption_source is None
+    figure_pos = full_doc.index(figure_block)
+    assert figure_chunk.source_char_start == figure_pos
+    assert figure_chunk.source_char_end == figure_pos + len(figure_block)
+    # No stitched prose chunk across the raw HTML block.
+    before = next(c for c in chunks if "Before figure paragraph." in c.text)
+    after = next(c for c in chunks if "After figure paragraph." in c.text)
+    assert before.text == "Before figure paragraph."
+    assert after.text == "After figure paragraph."
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_raw_figure_html_atx_line_not_treated_as_header():
+    figure_block = (
+        '<figure data-type="image">\n'
+        "# caption, not a heading\n"
+        '<synthetic_caption data-source="vlm">\n'
+        "# synthetic caption, not a heading\n"
+        "Cap text\n"
+        "</synthetic_caption>\n"
+        "</figure>"
+    )
+    body = (
+        "# Real Section\n\n"
+        "Before figure.\n\n"
+        f"{figure_block}\n\n"
+        "After figure.\n\n"
+        "## Second Section\n\n"
+        "Second section body."
+    )
+    full_doc, _ = _manual_note_doc("Raw Figure ATX", body)
+    chunks = chunk_note_bundle_document(
+        full_doc,
+        document_title="Raw Figure ATX",
+        max_chars=len(figure_block) + 4,
+        overlap_chars=0,
+    )
+    figure_chunk = next(c for c in chunks if "<figure" in c.text)
+    assert figure_chunk.text == figure_block
+    assert "# caption, not a heading" in figure_chunk.text
+    assert "# synthetic caption, not a heading" in figure_chunk.text
+    figure_pos = full_doc.index(figure_block)
+    assert figure_chunk.source_char_start == figure_pos
+    assert figure_chunk.source_char_end == figure_pos + len(figure_block)
+    line_index = LineIndex(full_doc)
+    assert (figure_chunk.line_start, figure_chunk.line_end) == line_index.span_to_lines(
+        figure_pos, figure_pos + len(figure_block)
+    )
+    # ATX-like lines inside raw HTML must not pollute heading paths or create sections.
+    assert figure_chunk.heading_path == ["Real Section"]
+    for line_text in ("# caption, not a heading", "# synthetic caption, not a heading"):
+        assert all(line_text not in c.heading_str for c in chunks)
+    before_chunk = next(c for c in chunks if c.text == "Before figure.")
+    before_pos = full_doc.index("Before figure.")
+    assert before_chunk.source_char_start == before_pos
+    assert before_chunk.source_char_end == before_pos + len("Before figure.")
+    assert full_doc[before_chunk.source_char_start : before_chunk.source_char_end] == before_chunk.text
+    after_chunk = next(c for c in chunks if c.text == "After figure.")
+    after_pos = full_doc.index("After figure.")
+    assert after_chunk.source_char_start == after_pos
+    assert after_chunk.source_char_end == after_pos + len("After figure.")
+    assert full_doc[after_chunk.source_char_start : after_chunk.source_char_end] == after_chunk.text
+    second_chunk = next(c for c in chunks if "Second section body." in c.text)
+    assert second_chunk.heading_path == ["Real Section", "Second Section"]
+    assert full_doc[second_chunk.source_char_start : second_chunk.source_char_end] == "Second section body."
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_contiguous_post_frontmatter_chunk_indices():
+    body = (
+        "# One\n\n"
+        "First paragraph.\n\n"
+        "Second paragraph.\n\n"
+        "## Two\n\n"
+        "Third paragraph.\n\n"
+        "- list item\n\n"
+        "```\ncode line\n```"
+    )
+    full_doc, _ = _manual_note_doc("Contiguous", body)
+    chunks = chunk_note_bundle_document(full_doc, document_title="Contiguous", max_chars=500, overlap_chars=0)
+    assert [c.chunk_index for c in chunks] == list(range(len(chunks)))
+    assert len(chunks) >= 3
+    fm_end = full_doc.index("# Contiguous") + len("# Contiguous")
+    assert all(c.source_char_start > full_doc.index("content_type: \"text/note\"") for c in chunks)
+    assert all(c.source_char_start >= full_doc.index("# Contiguous") for c in chunks)
+    assert all(c.chunk_type != "frontmatter" for c in chunks)
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_exact_bundle_slices_and_intersections():
+    para_a = "Alpha paragraph value."
+    para_b = "Beta paragraph value."
+    para_c = "Gamma paragraph value."
+    body = f"# One\n\n{para_a}\n\n{para_b}\n\n{para_c}"
+    full_doc, _ = _manual_note_doc("Exact", body)
+    max_chars = len(para_a) + 2 + len(para_b)
+    overlap = len(para_b)
+    chunks = chunk_note_bundle_document(
+        full_doc, document_title="Exact", max_chars=max_chars, overlap_chars=overlap
+    )
+    _assert_exact_chunk_spans(full_doc, chunks)
+    # Independently expected exact bundle ranges for deterministic chunks.
+    pos_a = full_doc.index(para_a)
+    pos_b = full_doc.index(para_b)
+    pos_c = full_doc.index(para_c)
+    expected_ranges = [
+        (pos_a, pos_b + len(para_b), f"{para_a}\n\n{para_b}"),
+        (pos_b, pos_c + len(para_c), f"{para_b}\n\n{para_c}"),
+    ]
+    assert len(chunks) == len(expected_ranges)
+    for index, (chunk, (start, end, text)) in enumerate(
+        zip(chunks, expected_ranges, strict=True)
+    ):
+        assert chunk.chunk_index == index
+        assert chunk.heading_path == ["One"]
+        assert (chunk.source_char_start, chunk.source_char_end) == (start, end)
+        assert chunk.text == text
+    # Required non-vacuous intersection: configured overlap yields a real slice.
+    assert chunks[0].source_char_end - chunks[1].source_char_start == overlap > 0
+    i_start = max(chunks[0].source_char_start, chunks[1].source_char_start)
+    i_end = min(chunks[0].source_char_end, chunks[1].source_char_end)
+    assert i_start < i_end
+    intersection = full_doc[i_start:i_end]
+    assert intersection == para_b
+    assert chunks[0].text.endswith(intersection)
+    assert chunks[1].text.startswith(intersection)
+
+
+def test_note_chunk_spans_unmatched_or_nonempty_zero_raises(monkeypatch):
+    import zocrates.rag.chunker as chunker_module
+
+    full_doc, _ = _manual_note_doc("Raise", "# Raise\n\nNon-empty body paragraph.")
+    # Non-empty body producing zero chunks aborts fail-closed.
+    monkeypatch.setattr(chunker_module, "_split_note_segment", lambda *a, **k: [])
+    with pytest.raises(ChunkSpanError, match="produced no source-mapped chunks"):
+        chunk_note_bundle_document(full_doc, document_title="Raise", max_chars=500, overlap_chars=0)
+    # Unmapped/mismatched span also aborts.
+    monkeypatch.setattr(
+        chunker_module,
+        "_split_note_segment",
+        lambda *a, **k: [_SourceSegment("mismatched source", 0, 5)],
+    )
+    with pytest.raises(ChunkSpanError, match="Unmapped note chunk span"):
+        chunk_note_bundle_document(full_doc, document_title="Raise", max_chars=500, overlap_chars=0)
+    # Out-of-bounds span aborts.
+    monkeypatch.setattr(
+        chunker_module,
+        "_split_note_segment",
+        lambda *a, **k: [_SourceSegment("x", -1, 1)],
+    )
+    with pytest.raises(ChunkSpanError, match="Unmapped note chunk span"):
+        chunk_note_bundle_document(full_doc, document_title="Raise", max_chars=500, overlap_chars=0)
+    # Independently non-indexable heading-only body yields zero chunks cleanly.
+    monkeypatch.undo()
+    heading_only, _ = _manual_note_doc("Only Heading", "# Only Heading")
+    assert chunk_note_bundle_document(heading_only, document_title="Only Heading") == []
+
+
+@pytest.mark.parametrize(
+    ("html", "expected_body", "fake_heading"),
+    [
+        (
+            "<ul><li><pre># fake\nprint(1)</pre></li></ul>",
+            "- ```\n# fake\nprint(1)\n```",
+            "# fake",
+        ),
+        (
+            "<blockquote><pre># comment\nprint(2)</pre></blockquote>",
+            "> ```\n> # comment\n> print(2)\n> ```",
+            "# comment",
+        ),
+    ],
+)
+def test_note_chunk_spans_converter_fenced_code_in_container_prefixes(
+    html: str, expected_body: str, fake_heading: str
+) -> None:
+    body = convert_note_html_to_markdown(html)
+    assert body == expected_body
+    full_doc, _ = _manual_note_doc("Container Code", body)
+    expected_start = full_doc.index(body)
+    expected_end = expected_start + len(body)
+
+    chunks = chunk_note_bundle_document(
+        full_doc,
+        document_title="Container Code",
+        max_chars=500,
+        overlap_chars=0,
+    )
+
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk.chunk_type == "code"
+    assert fake_heading in chunk.text
+    assert chunk.text == body
+    assert (chunk.source_char_start, chunk.source_char_end) == (
+        expected_start,
+        expected_end,
+    )
+    assert chunk.heading_path == ["Container Code"]
+    assert fake_heading not in chunk.heading_str
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+def test_note_chunk_spans_oversized_fenced_code_hard_sliced_with_overlap() -> None:
+    code_lines = "".join(f"print('line {i:02d}')\n" for i in range(20))
+    body = f"```python\n# fake code comment\n{code_lines}```"
+    assert len(body) > 250
+    full_doc, _ = _manual_note_doc("Long Code", body)
+    expected_start = full_doc.index(body)
+    expected_end = expected_start + len(body)
+    max_chars = 100
+    overlap = 20
+
+    chunks = chunk_note_bundle_document(
+        full_doc,
+        document_title="Long Code",
+        max_chars=max_chars,
+        overlap_chars=overlap,
+    )
+
+    expected_ranges: list[tuple[int, int]] = []
+    pos = 0
+    while pos < len(body):
+        end = min(pos + max_chars, len(body))
+        expected_ranges.append((expected_start + pos, expected_start + end))
+        if end >= len(body):
+            break
+        pos = end - overlap
+
+    assert len(chunks) > 1
+    assert len(chunks) == len(expected_ranges)
+    for index, (chunk, (start, end)) in enumerate(
+        zip(chunks, expected_ranges, strict=True)
+    ):
+        assert chunk.chunk_index == index
+        assert chunk.chunk_type == "code"
+        assert len(chunk.text) <= max_chars
+        assert (chunk.source_char_start, chunk.source_char_end) == (start, end)
+        assert chunk.text == full_doc[start:end]
+        assert chunk.heading_path == ["Long Code"]
+    for prev, nxt in zip(chunks, chunks[1:], strict=False):
+        assert prev.source_char_end - nxt.source_char_start == overlap
+        assert prev.source_char_end > nxt.source_char_start
+    covered: set[int] = set()
+    for chunk in chunks:
+        covered.update(range(chunk.source_char_start, chunk.source_char_end))
+    assert covered == set(range(expected_start, expected_end))
+    _assert_exact_chunk_spans(full_doc, chunks)
+
+
+@pytest.mark.parametrize("overlap", [0, 20])
+def test_note_chunk_spans_hard_slice_preserves_whitespace_boundaries(
+    overlap: int,
+) -> None:
+    source_prose = "x" * 100 + " " + "y" * 100 + "\n" + "z" * 100
+    full_doc, _ = _manual_note_doc("Whitespace", source_prose)
+    expected_start = full_doc.index(source_prose)
+    expected_end = expected_start + len(source_prose)
+    max_chars = 100
+
+    chunks = chunk_note_bundle_document(
+        full_doc,
+        document_title="Whitespace",
+        max_chars=max_chars,
+        overlap_chars=overlap,
+    )
+
+    expected_ranges: list[tuple[int, int]] = []
+    pos = 0
+    while pos < len(source_prose):
+        end = min(pos + max_chars, len(source_prose))
+        expected_ranges.append((expected_start + pos, expected_start + end))
+        if end >= len(source_prose):
+            break
+        pos = end - overlap
+
+    assert len(chunks) == len(expected_ranges)
+    for index, (chunk, (start, end)) in enumerate(
+        zip(chunks, expected_ranges, strict=True)
+    ):
+        assert chunk.chunk_index == index
+        assert (chunk.source_char_start, chunk.source_char_end) == (start, end)
+        assert chunk.text == full_doc[start:end]
+        assert len(chunk.text) <= max_chars
+
+    space_pos = expected_start + 100
+    newline_pos = expected_start + 100 + 1 + 100
+    assert any(c.source_char_start <= space_pos < c.source_char_end for c in chunks)
+    assert any(
+        c.source_char_start <= newline_pos < c.source_char_end for c in chunks
+    )
+    covered: set[int] = set()
+    for chunk in chunks:
+        covered.update(range(chunk.source_char_start, chunk.source_char_end))
+    assert covered == set(range(expected_start, expected_end))
+    if overlap:
+        for prev, nxt in zip(chunks, chunks[1:], strict=False):
+            assert prev.source_char_end - nxt.source_char_start == overlap
+    _assert_exact_chunk_spans(full_doc, chunks)

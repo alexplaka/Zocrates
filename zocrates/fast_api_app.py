@@ -2802,6 +2802,8 @@ async def batch_index(
             clean_key = key.strip()
             if not clean_key:
                 continue
+            if syncer.db.is_note_key(clean_key):
+                continue
             md_path = syncer.processor.cache_dir / clean_key / "document.md"
             if md_path.exists():
                 att = syncer.db.get_attachment_by_key(clean_key)
@@ -2919,12 +2921,12 @@ async def batch_index(
                         chunks,
                         meta_dict,
                     )
-                    if att.parent_item_key:
+                    if parent_key:
                         from zocrates.rag.library_syncer import (
                             supersede_metadata_bundle_if_needed,
                         )
 
-                        supersede_metadata_bundle_if_needed(att.parent_item_key, syncer)
+                        supersede_metadata_bundle_if_needed(parent_key, syncer)
 
                     syncer.processor.update_indexed_at(ak)
                     _dispatch_edge_evaluation(ak, syncer)

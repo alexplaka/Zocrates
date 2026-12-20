@@ -24,6 +24,7 @@ import shutil
 import sqlite3
 import threading
 import urllib.parse
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -107,9 +108,9 @@ CREATE TABLE IF NOT EXISTS sync_state (
 _META_INIT_LOCK = threading.Lock()
 _INITIALIZED_META_DBS: set[Path] = set()
 
-# Lock protecting concurrent note bundle materialization (atomic directory swap).
+# Lock protecting concurrent note bundle materialization (staged directory replacement).
 _note_bundle_lock = threading.Lock()
-# Lock protecting concurrent metadata bundle materialization (atomic directory swap).
+# Lock protecting concurrent metadata bundle materialization (staged directory replacement).
 _metadata_bundle_lock = threading.Lock()
 
 # Per-item conversion locks. ``convert_with`` stages into a fixed
@@ -1773,53 +1774,190 @@ def convert_note_html_to_markdown(html_content: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", clean_text)
 
 
+def note_html_hash(note_html: str) -> str:
+    """Return the SHA-256 hex digest of a note's raw Zotero HTML."""
+    return hashlib.sha256(note_html.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class NoteBundleParts:
+    """Canonical components of a note bundle's ``document.md``."""
+
+    full_doc: str
+    body_markdown: str
+    title: str
+    source_hash: str
+    parent_item_key: str
+    is_standalone: bool
+
+
+def resolve_note_title(note: Any) -> str:
+    """Return the canonical bundle/index title for a note.
+
+    Empty and whitespace-only titles resolve to the literal ``"Note"``.
+    """
+    stripped = (getattr(note, "title", None) or "").strip()
+    return stripped or "Note"
+
+
+def compose_note_bundle_document(note: Any, *, markdown: str | None = None) -> NoteBundleParts:
+    """Compose the canonical note bundle ``document.md`` from a live note.
+
+    Args:
+        note: A ``ZoteroNote`` dataclass instance (or compatible object).
+        markdown: Optional pre-converted body Markdown; when omitted the note
+            HTML is converted with :func:`convert_note_html_to_markdown`.
+
+    Returns:
+        A :class:`NoteBundleParts` holding the exact bundle text and metadata.
+    """
+    body_markdown = (
+        markdown
+        if markdown is not None
+        else convert_note_html_to_markdown(note.note_html)
+    )
+    title = resolve_note_title(note)
+    source_hash = note_html_hash(note.note_html)
+    parent_item_key = note.parent_item_key or ""
+    is_standalone = not bool(note.parent_item_key)
+
+    fm_lines = [
+        "---",
+        f"title: {json.dumps(title, ensure_ascii=False)}",
+        f'item_key: "{note.note_key}"',
+        f'parent_item_key: "{parent_item_key}"',
+        "type: note",
+        "source:",
+        f'  path: "zotero://note/{note.note_key}"',
+        f'  hash: "{source_hash}"',
+        '  content_type: "text/note"',
+        "---",
+    ]
+    frontmatter = "\n".join(fm_lines) + "\n"
+    full_doc = frontmatter + f"\n# {title}\n\n" + body_markdown
+    return NoteBundleParts(
+        full_doc=full_doc,
+        body_markdown=body_markdown,
+        title=title,
+        source_hash=source_hash,
+        parent_item_key=parent_item_key,
+        is_standalone=is_standalone,
+    )
+
+
+_NOTE_LEADING_FRONTMATTER_RE = re.compile(r"^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)")
+_NOTE_ATX_HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S")
+
+
+def note_bundle_has_indexable_content(full_doc: str) -> bool:
+    """Return True when a note bundle has content beyond frontmatter/ATX headings.
+
+    Conservative check used to decide whether an empty expected chunk list may
+    clear old index rows. Lists, tables, code fences, and raw HTML text all
+    count as indexable content.
+    """
+    body = full_doc
+    match = _NOTE_LEADING_FRONTMATTER_RE.match(body)
+    if match:
+        body = body[match.end() :]
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if _NOTE_ATX_HEADING_RE.match(stripped):
+            continue
+        return True
+    return False
+
+
+def note_bundle_is_current(
+    existing_meta: dict | None,
+    *,
+    source_hash: str,
+    title: str,
+    parent_item_key: str | None,
+) -> bool:
+    """Return True when the cached note bundle already reflects the live note state.
+
+    Content, parent linkage, and title are all part of the bundle contract, so any
+    of the three drifting means the bundle must be rebuilt. ``None`` and ``""`` are
+    treated as the same "no parent" value.
+    """
+    if not existing_meta:
+        return False
+    return (
+        existing_meta.get("source_hash") == source_hash
+        and (existing_meta.get("parent_item_key") or None) == (parent_item_key or None)
+        and (existing_meta.get("title") or "").strip() == title
+    )
+
+
 def materialize_note_bundle(
     note: Any,
     syncer: Any,
     cache_dir: Path | None = None,
+    *,
+    parts: NoteBundleParts | None = None,
 ) -> tuple[Path, str]:
     """Create or refresh an OKF bundle for a Zotero note in the markdown cache.
 
     The bundle is placed at ``<cache_dir>/<note.note_key>/`` and contains
     ``document.md``, ``toc.json``, and ``toc.md``.  Staleness is detected via
-    a SHA-256 hash of the raw HTML stored in ``conversion_meta.db``.
+    the ``(source_hash, parent_item_key, title)`` tuple stored in
+    ``conversion_meta.db`` (see ``note_bundle_is_current``).
 
     Summary policy: **never calls an LLM**.
     - Notes < 100 plain-text words → no abstract.
     - Notes ≥ 100 plain-text words → deterministic extractive lead paragraph
       (first non-heading paragraph, capped at 300 characters).
 
-    Thread-safe: uses a process-wide lock and an atomic directory swap
-    (write to ``.tmp_{key}`` then rename).
+    Thread-safe: uses a process-wide lock and a staged directory replacement
+    (write to ``.tmp_{key}`` then rename). Replacement plus the conversion
+    metadata write is not rollback-atomic; failures may need a later sweep to heal.
 
     Args:
         note: A ``ZoteroNote`` dataclass instance.
         syncer: The active ``LibrarySyncer`` instance (provides ``processor``).
         cache_dir: Override for the cache directory; defaults to
             ``syncer.processor._cache_dir``.
+        parts: Optional precomputed canonical :class:`NoteBundleParts` for
+            ``note``; when supplied it is reused without recomposing or hashing
+            the note HTML.
 
     Returns:
         Tuple of ``(note_dir, note.note_key)``.
     """
     effective_cache_dir: Path = cache_dir if cache_dir is not None else syncer.processor._cache_dir
     note_dir = effective_cache_dir / note.note_key
-    current_hash = hashlib.sha256(note.note_html.encode("utf-8")).hexdigest()
+    if parts is None:
+        parts = compose_note_bundle_document(note)
+    title = parts.title
+    parent_key_stored = note.parent_item_key or None
+    current_hash = parts.source_hash
+    full_doc = parts.full_doc
+    full_doc_bytes = full_doc.encode("utf-8")
+    markdown = parts.body_markdown
 
-    # Fast path: bundle exists and HTML hasn't changed (checked outside lock).
-    if note_dir.exists() and (note_dir / "document.md").exists():
-        existing_meta = syncer.processor.get_metadata(note.note_key)
-        if existing_meta and existing_meta.get("source_hash") == current_hash:
-            return note_dir, note.note_key
+    def _is_current() -> bool:
+        try:
+            actual_bytes = (note_dir / "document.md").read_bytes()
+        except OSError:
+            return False
+        return actual_bytes == full_doc_bytes and note_bundle_is_current(
+            syncer.processor.get_metadata(note.note_key),
+            source_hash=current_hash,
+            title=title,
+            parent_item_key=parent_key_stored,
+        )
+
+    # Fast path: bundle exists and content/parent/title are unchanged (outside lock).
+    if note_dir.exists() and (note_dir / "document.md").exists() and _is_current():
+        return note_dir, note.note_key
 
     with _note_bundle_lock:
         # Re-check inside lock (double-checked locking pattern).
-        if note_dir.exists() and (note_dir / "document.md").exists():
-            existing_meta = syncer.processor.get_metadata(note.note_key)
-            if existing_meta and existing_meta.get("source_hash") == current_hash:
-                return note_dir, note.note_key
-
-        title = (note.title or "Note").strip()
-        markdown = convert_note_html_to_markdown(note.note_html)
+        if note_dir.exists() and (note_dir / "document.md").exists() and _is_current():
+            return note_dir, note.note_key
 
         # Plain-text word count (strip all HTML tags for accurate count).
         plain_text = re.sub(r"<[^>]+>", " ", note.note_html)
@@ -1839,30 +1977,13 @@ def materialize_note_bundle(
                 effective_abstract = lead[:300] + ("\u2026" if len(lead) > 300 else "")
                 effective_abstract_source = "extractive"
 
-        # Build YAML frontmatter.
-        parent_key = note.parent_item_key or ""
-        fm_lines = [
-            "---",
-            f'title: "{title}"',
-            f'item_key: "{note.note_key}"',
-            f'parent_item_key: "{parent_key}"',
-            "type: note",
-            "source:",
-            f'  path: "zotero://note/{note.note_key}"',
-            f'  hash: "{current_hash}"',
-            '  content_type: "text/note"',
-            "---",
-        ]
-        frontmatter = "\n".join(fm_lines) + "\n"
-        full_doc = frontmatter + f"\n# {title}\n\n" + markdown
-
-        # Write to a temp directory then atomically rename.
+        # Write to a staging directory, then replace the previous bundle directory.
         tmp_dir = effective_cache_dir / f".tmp_{note.note_key}"
         if tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
-        (tmp_dir / "document.md").write_text(full_doc, encoding="utf-8")
+        (tmp_dir / "document.md").write_bytes(full_doc_bytes)
 
         try:
             from zocrates.rag.toc_generator import generate_toc, save_toc_files  # local import to avoid cycles
@@ -1879,7 +2000,7 @@ def materialize_note_bundle(
         except Exception as exc:
             logger.warning("ToC generation failed for note %s: %s", note.note_key, exc)
 
-        # Generate item_relations.md and index.md inside staging directory before atomic rename
+        # Generate item_relations.md and index.md inside staging directory before replacement
         try:
             regenerate_item_relations_md(
                 item_key=note.note_key,
@@ -1896,7 +2017,7 @@ def materialize_note_bundle(
             converter_version="1.0",
         )
 
-        # Atomic swap.
+        # Staged replacement (not rollback-atomic; failures may need a later sweep to heal).
         if note_dir.exists():
             shutil.rmtree(note_dir, ignore_errors=True)
         tmp_dir.rename(note_dir)
@@ -1976,8 +2097,10 @@ def materialize_item_metadata_bundle(
     ``document.md``, ``toc.json``, ``toc.md``, ``index.md``, and ``item_relations.md``.
     Staleness is detected via a SHA-256 hash of the canonical title, abstract, and bibliographic fields.
 
-    Zero LLM calls, thread-safe (via ``_metadata_bundle_lock``), and atomic directory
-    swap (write to ``.tmp_{key}`` then rename).
+    Zero LLM calls and thread-safe (via ``_metadata_bundle_lock``). Bundle files
+    use staged, non-rollback-atomic replacement: write to ``.tmp_{key}``, delete
+    the old directory, then rename the staging directory into place; the separate
+    ``conversion_meta`` write is not part of an atomic transaction.
 
     Args:
         item: A ``ZoteroItem`` instance.
@@ -2117,7 +2240,9 @@ def materialize_item_metadata_bundle(
         )
         full_doc = frontmatter + body
 
-        # Write to staging directory then atomically swap
+        # Write to staging directory, then stage-replace the bundle directory
+        # (delete old directory, rename staging into place; separate metadata
+        # write; not rollback-atomic).
         tmp_dir = effective_cache_dir / f".tmp_{item.item_key}"
         if tmp_dir.exists():
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -2172,7 +2297,7 @@ def materialize_item_metadata_bundle(
             converter_version="1.0",
         )
 
-        # Atomic swap
+        # Staged replacement (not rollback-atomic): delete old then rename
         if item_dir.exists():
             shutil.rmtree(item_dir, ignore_errors=True)
         tmp_dir.rename(item_dir)

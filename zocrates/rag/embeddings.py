@@ -20,6 +20,7 @@ from zocrates.config import (
     LOCAL_EMBEDDING_MODEL,
 )
 from zocrates.rag.hardware import _detect_best_device
+from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
 
 logger = logging.getLogger(__name__)
 
@@ -498,6 +499,7 @@ class OpenRouterEmbedder:
                 try:
                     import litellm
 
+                    suppress_litellm_debug_info()
                     norm_name = self._model_name.removeprefix("openrouter/").removeprefix("openai/")
                     info = (
                         litellm.model_cost.get(norm_name)
@@ -538,6 +540,8 @@ class OpenRouterEmbedder:
         """
         import litellm
         from zocrates.config import get_secure_api_key
+
+        suppress_litellm_debug_info()
 
         key = self._api_key or get_secure_api_key("openrouter_api_key", ("OPENROUTER_API_KEY", "OPEN_ROUTER_API_KEY"))
         if not key:

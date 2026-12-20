@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from zocrates.rag.document_processor import _open_meta_db
+from zocrates.rag.document_processor import _open_meta_db, compose_note_bundle_document
 from zocrates.rag.library_syncer import LibrarySyncer
 from zocrates.rag.zotero_db import (
     ZoteroAttachment,
@@ -341,12 +341,28 @@ def test_zotero_db_flat_fallback_without_parent_column(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
+def _canonical_materialize(note, syncer, cache_dir=None, *, parts=None):
+    """Write canonical note bundle bytes for mocked materialize_note_bundle."""
+    base = cache_dir if cache_dir is not None else syncer.processor._cache_dir
+    note_dir = base / note.note_key
+    note_dir.mkdir(parents=True, exist_ok=True)
+    if parts is None:
+        parts = compose_note_bundle_document(note)
+    (note_dir / "document.md").write_bytes(parts.full_doc.encode("utf-8"))
+    return note_dir, note.note_key
+
+
+def _empty_note_snapshot() -> dict:
+    return {"chroma_rows": [], "chunk_meta_rows": {}, "fts_rows": []}
+
+
 @pytest.mark.asyncio
 async def test_library_syncer_incremental_edge_hooks(tmp_path: Path):
     """Verify incremental evaluate_and_persist_edges invocations during ingestion."""
     mock_db = MagicMock(spec=ZoteroDB)
     mock_store = MagicMock()
     mock_store.is_ingested.return_value = False
+    mock_store.get_note_index_snapshot.return_value = _empty_note_snapshot()
     mock_processor = MagicMock()
     mock_processor._cache_dir = tmp_path / "cache"
     mock_processor._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -392,9 +408,14 @@ async def test_library_syncer_incremental_edge_hooks(tmp_path: Path):
         item_type="journalArticle",
         title="Parent Work Title",
     )
+    mock_db.is_item_active.return_value = True
+    mock_db.get_note_by_key.return_value = note
 
     with (
-        patch("zocrates.rag.library_syncer.materialize_note_bundle"),
+        patch(
+            "zocrates.rag.library_syncer.materialize_note_bundle",
+            side_effect=_canonical_materialize,
+        ),
         patch("zocrates.rag.graph_engine.evaluate_and_persist_edges") as mock_evaluate,
     ):
         res = await syncer._ingest_item(1, "PARENT1", "Parent Work Title", force=True)
@@ -411,6 +432,7 @@ async def test_library_syncer_standalone_hooks_and_error_isolation(tmp_path: Pat
     mock_db = MagicMock(spec=ZoteroDB)
     mock_store = MagicMock()
     mock_store.is_ingested.return_value = False
+    mock_store.get_note_index_snapshot.return_value = _empty_note_snapshot()
     mock_processor = MagicMock()
     mock_processor._cache_dir = tmp_path / "cache"
     mock_processor._cache_dir.mkdir(parents=True, exist_ok=True)
@@ -447,8 +469,16 @@ async def test_library_syncer_standalone_hooks_and_error_isolation(tmp_path: Pat
         title="Standalone File",
     )
 
+    mock_db.is_item_active.return_value = True
+    mock_db.get_note_by_key.side_effect = lambda key: {
+        "ST_NOTE": standalone_note
+    }.get(key)
+
     with (
-        patch("zocrates.rag.library_syncer.materialize_note_bundle"),
+        patch(
+            "zocrates.rag.library_syncer.materialize_note_bundle",
+            side_effect=_canonical_materialize,
+        ),
         patch("zocrates.rag.graph_engine.evaluate_and_persist_edges") as mock_evaluate,
     ):
         # 1. Standalone note success

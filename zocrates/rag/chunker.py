@@ -11,6 +11,7 @@ character offsets, and the source document title.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -33,6 +34,8 @@ class ChunkResult:
     vlm_model: str | None = None
     line_start: int = 1
     line_end: int = 1
+    source_char_start: int | None = None
+    source_char_end: int | None = None
 
     @property
     def heading_str(self) -> str:
@@ -845,4 +848,468 @@ def chunk_markdown(
             )
             idx += 1
 
+    return chunks
+
+
+# ---------------------------------------------------------------------------
+# Source-span-aware note chunking
+# ---------------------------------------------------------------------------
+
+
+class ChunkSpanError(ValueError):
+    """Raised when note chunking cannot map emitted chunks to exact source spans."""
+
+
+@dataclass
+class _SourceSegment:
+    """A slice of ``full_doc`` with its exact half-open character interval."""
+
+    text: str
+    start: int
+    end: int
+
+
+def _trim_source_segment(full_doc: str, start: int, end: int) -> _SourceSegment | None:
+    """Trim whitespace from a raw source interval while keeping exact offsets."""
+    while start < end and full_doc[start].isspace():
+        start += 1
+    while end > start and full_doc[end - 1].isspace():
+        end -= 1
+    if start >= end:
+        return None
+    return _SourceSegment(full_doc[start:end], start, end)
+
+
+_NOTE_FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})")
+_NOTE_FENCE_CLOSE_RE = re.compile(r"^(`{3,}|~{3,})[ \t]*$")
+_NOTE_BLOCKQUOTE_PREFIX_RE = re.compile(r"^>[ \t]?")
+_NOTE_LIST_MARKER_RE = re.compile(r"^(?:[-+*]|\d+[.)])[ \t]+")
+_NOTE_BLANK_LINE_SEP_RE = re.compile(r"(?:\r?\n[ \t]*){2,}")
+_NOTE_HEADER_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t\r]*$", re.MULTILINE)
+
+
+def _strip_note_fence_prefixes(line: str, *, allow_list_markers: bool) -> tuple[str, int]:
+    """Strip converter-emitted container prefixes before fence matching.
+
+    ``convert_note_html_to_markdown`` emits list markers on the opening fence
+    line only (``- ``` ``) and ``> `` prefixes on every line of a fenced block
+    inside a blockquote. Returns the remaining text along with the number of
+    stripped blockquote markers.
+    """
+    rest = line
+    blockquote_depth = 0
+    while True:
+        updated = rest.lstrip(" \t")
+        blockquote_match = _NOTE_BLOCKQUOTE_PREFIX_RE.match(updated)
+        if blockquote_match:
+            blockquote_depth += 1
+            rest = updated[blockquote_match.end() :]
+            continue
+        if allow_list_markers:
+            list_match = _NOTE_LIST_MARKER_RE.match(updated)
+            if list_match:
+                rest = updated[list_match.end() :]
+                continue
+        return updated, blockquote_depth
+
+
+def _note_fenced_line_ranges(text: str) -> list[tuple[int, int]]:
+    """Return line-aligned ranges of fenced code blocks inside ``text``."""
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_start = 0
+    fence_blockquote_depth = 0
+    for line in text.splitlines(keepends=True):
+        line_start = offset
+        line_end = offset + len(line)
+        line_no_nl = line.rstrip("\r\n")
+        if not in_fence:
+            candidate, blockquote_depth = _strip_note_fence_prefixes(
+                line_no_nl, allow_list_markers=True
+            )
+            m = _NOTE_FENCE_OPEN_RE.match(candidate)
+            if m:
+                in_fence = True
+                fence_char = m.group(1)[0]
+                fence_len = len(m.group(1))
+                fence_start = line_start
+                fence_blockquote_depth = blockquote_depth
+        else:
+            candidate, blockquote_depth = _strip_note_fence_prefixes(
+                line_no_nl, allow_list_markers=False
+            )
+            m = _NOTE_FENCE_CLOSE_RE.match(candidate)
+            if (
+                m
+                and blockquote_depth == fence_blockquote_depth
+                and m.group(1)[0] == fence_char
+                and len(m.group(1)) >= fence_len
+            ):
+                ranges.append((fence_start, line_end))
+                in_fence = False
+        offset = line_end
+    if in_fence:
+        ranges.append((fence_start, len(text)))
+    return ranges
+
+
+def _mask_note_fences_preserving_offsets(text: str) -> str:
+    """Mask fenced code blocks with spaces while preserving string length/offsets."""
+    chars = list(text)
+    for start, end in _note_fenced_line_ranges(text):
+        for i in range(start, end):
+            if chars[i] not in ("\n", "\r"):
+                chars[i] = " "
+    return "".join(chars)
+
+
+_NOTE_RAW_HTML_BLOCK_RES = (
+    re.compile(r"<figure\b[^>]*>[\s\S]*?</figure>", re.IGNORECASE),
+    re.compile(
+        r"<synthetic_caption\b[^>]*>[\s\S]*?</synthetic_caption>", re.IGNORECASE
+    ),
+)
+_NOTE_RAW_HTML_OPEN_RES = (
+    re.compile(r"<figure\b[^>]*>", re.IGNORECASE),
+    re.compile(r"<synthetic_caption\b[^>]*>", re.IGNORECASE),
+)
+
+
+def _note_raw_html_ranges(text: str) -> list[tuple[int, int]]:
+    """Return character ranges of raw ``<figure>``/``<synthetic_caption>`` HTML."""
+    ranges: list[tuple[int, int]] = []
+    for pattern in _NOTE_RAW_HTML_BLOCK_RES:
+        ranges.extend((m.start(), m.end()) for m in pattern.finditer(text))
+    for pattern in _NOTE_RAW_HTML_OPEN_RES:
+        for m in pattern.finditer(text):
+            if any(start <= m.start() < end for start, end in ranges):
+                continue
+            # Unclosed raw HTML block extends to the end of the document.
+            ranges.append((m.start(), len(text)))
+    return ranges
+
+
+def _mask_note_raw_html_preserving_offsets(text: str) -> str:
+    """Mask raw HTML block ranges with spaces while preserving length/offsets.
+
+    Used only for ATX header detection so ATX-like lines inside literal raw
+    HTML are emitted as ordinary source text instead of becoming section
+    boundaries that would drop their line from all chunks.
+    """
+    chars = list(text)
+    for start, end in _note_raw_html_ranges(text):
+        for i in range(start, end):
+            if chars[i] not in ("\n", "\r"):
+                chars[i] = " "
+    return "".join(chars)
+
+
+def _split_note_blocks(full_doc: str, section: _SourceSegment) -> list[tuple[_SourceSegment, bool]]:
+    """Split a section body into paragraph/fence blocks with exact source intervals."""
+    blocks: list[tuple[_SourceSegment, bool]] = []
+    fence_ranges = _note_fenced_line_ranges(section.text)
+
+    def _append_prose(base_start: int, base_end: int) -> None:
+        if base_start >= base_end:
+            return
+        piece = _trim_source_segment(full_doc, base_start, base_end)
+        if piece:
+            blocks.append((piece, False))
+
+    cursor = 0
+    for rel_start, rel_end in fence_ranges:
+        _append_prose(section.start + cursor, section.start + rel_start)
+        fence_seg = _trim_source_segment(
+            full_doc, section.start + rel_start, section.start + rel_end
+        )
+        if fence_seg:
+            blocks.append((fence_seg, True))
+        cursor = rel_end
+    _append_prose(section.start + cursor, section.end)
+    return blocks
+
+
+def _tokenize_source_segment(
+    full_doc: str, segment: _SourceSegment, separator_re: re.Pattern[str]
+) -> list[_SourceSegment]:
+    """Split a source segment on separator matches, trimming token boundaries."""
+    tokens: list[_SourceSegment] = []
+    text = segment.text
+    pos = 0
+    for match in separator_re.finditer(text):
+        if match.start() == match.end():
+            continue
+        piece = _trim_source_segment(
+            full_doc, segment.start + pos, segment.start + match.start()
+        )
+        if piece:
+            tokens.append(piece)
+        pos = match.end()
+    tail = _trim_source_segment(full_doc, segment.start + pos, segment.end)
+    if tail:
+        tokens.append(tail)
+    return tokens
+
+
+def _merge_source_segments(
+    full_doc: str,
+    tokens: list[_SourceSegment],
+    max_chars: int,
+    overlap: int,
+    overflow_split: Callable[[_SourceSegment], list[_SourceSegment]],
+) -> list[_SourceSegment]:
+    """Greedily merge source tokens while carrying a trailing source overlap."""
+    if overlap < 0:
+        raise ValueError(f"overlap ({overlap}) must be non-negative")
+    result: list[_SourceSegment] = []
+    current: list[_SourceSegment] = []
+
+    def _emit_current() -> None:
+        if current:
+            start = current[0].start
+            end = current[-1].end
+            result.append(_SourceSegment(full_doc[start:end], start, end))
+
+    idx = 0
+    while idx < len(tokens):
+        token = tokens[idx]
+        if len(token.text) > max_chars:
+            _emit_current()
+            current = []
+            result.extend(overflow_split(token))
+            idx += 1
+            continue
+        if current and (token.end - current[0].start) > max_chars:
+            _emit_current()
+            carry: list[_SourceSegment] = []
+            last_end = current[-1].end
+            for prev in reversed(current):
+                if last_end - prev.start <= overlap:
+                    carry.insert(0, prev)
+                else:
+                    break
+            while carry and (token.end - carry[0].start) > max_chars:
+                carry.pop(0)
+            current = carry
+        current.append(token)
+        idx += 1
+    _emit_current()
+    return result
+
+
+def _hard_slice_source_segment(
+    full_doc: str,
+    segment: _SourceSegment,
+    max_chars: int,
+    overlap: int,
+) -> list[_SourceSegment]:
+    """Slice a source segment into fixed-size pieces with character overlap.
+
+    Pieces keep the exact raw source interval (including internal whitespace)
+    so no source characters are omitted and consecutive overlap stays exact.
+    """
+    if overlap < 0:
+        raise ValueError(f"overlap ({overlap}) must be non-negative")
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    if overlap >= max_chars:
+        raise ValueError(f"overlap ({overlap}) must be less than max_chars ({max_chars})")
+    pieces: list[_SourceSegment] = []
+    pos = segment.start
+    while pos < segment.end:
+        slice_end = min(pos + max_chars, segment.end)
+        pieces.append(_SourceSegment(full_doc[pos:slice_end], pos, slice_end))
+        if slice_end >= segment.end:
+            break
+        next_pos = slice_end - overlap if overlap else slice_end
+        if next_pos <= pos:
+            next_pos = pos + 1
+        pos = next_pos
+    return pieces
+
+
+def _split_note_segment(
+    full_doc: str,
+    segment: _SourceSegment,
+    max_chars: int,
+    overlap: int,
+    is_code: bool,
+) -> list[_SourceSegment]:
+    """Recursively split a note block by paragraphs, sentences, then hard slices."""
+    if overlap < 0:
+        raise ValueError(f"overlap ({overlap}) must be non-negative")
+    if len(segment.text) <= max_chars:
+        return [segment]
+    if is_code:
+        return _hard_slice_source_segment(full_doc, segment, max_chars, overlap)
+    if overlap >= max_chars:
+        raise ValueError(f"overlap ({overlap}) must be less than max_chars ({max_chars})")
+
+    paragraph_tokens = _tokenize_source_segment(full_doc, segment, _NOTE_BLANK_LINE_SEP_RE)
+    if len(paragraph_tokens) > 1:
+        return _merge_source_segments(
+            full_doc,
+            paragraph_tokens,
+            max_chars,
+            overlap,
+            lambda token: _split_note_segment(full_doc, token, max_chars, overlap, False),
+        )
+
+    sentence_tokens = _tokenize_source_segment(full_doc, segment, _SENTENCE_END)
+    if len(sentence_tokens) > 1:
+        return _merge_source_segments(
+            full_doc,
+            sentence_tokens,
+            max_chars,
+            overlap,
+            lambda token: _hard_slice_source_segment(full_doc, token, max_chars, overlap),
+        )
+
+    return _hard_slice_source_segment(full_doc, segment, max_chars, overlap)
+
+
+def _classify_note_chunk(text: str, is_code: bool) -> str:
+    """Classify a note chunk without semantic figure extraction."""
+    if is_code:
+        return "code"
+    lowered = text.lower()
+    if "<figure" in lowered or "<synthetic_caption" in lowered:
+        return "text"
+    chunk_type = determine_chunk_type(text)
+    # Note leading frontmatter is already stripped, so body horizontal rules
+    # (``---``) must stay retrieval-eligible rather than classify as frontmatter.
+    if chunk_type == "frontmatter":
+        return "text"
+    return chunk_type
+
+
+def _note_body_has_indexable_content(full_doc: str) -> bool:
+    """Local conservative check mirroring ``note_bundle_has_indexable_content``."""
+    body = full_doc
+    match = _FRONTMATTER_RE.match(body)
+    if match:
+        body = body[match.end() :]
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if re.match(r"^#{1,6}[ \t]+\S", stripped):
+            continue
+        return True
+    return False
+
+
+def chunk_note_bundle_document(
+    full_doc: str,
+    *,
+    document_title: str = "",
+    max_chars: int = CHUNK_MAX_CHARS,
+    overlap_chars: int = CHUNK_OVERLAP_CHARS,
+) -> list[ChunkResult]:
+    """Chunk a note bundle ``document.md`` using exact source character spans.
+
+    Simplified source-span-aware path for ``zotero_note_converter`` output:
+    strips the leading frontmatter chunk, splits ATX headers (masking fenced
+    code blocks and raw figure/caption HTML), splits paragraphs/lists/tables/
+    blockquotes/code/links/hr by
+    exact raw source intervals, recursively splits oversized blocks with
+    overlap, and fails closed via :class:`ChunkSpanError` when spans cannot be
+    mapped. Raw ``<figure>``/``<synthetic_caption>`` HTML is treated as ordinary
+    source text (no extraction, cleaning, or stitching).
+    """
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    if overlap_chars < 0:
+        raise ValueError(f"overlap ({overlap_chars}) must be non-negative")
+    if overlap_chars >= max_chars:
+        raise ValueError(f"overlap ({overlap_chars}) must be less than max_chars ({max_chars})")
+
+    line_index = LineIndex(full_doc)
+    body_start = 0
+    fm_match = _FRONTMATTER_RE.match(full_doc)
+    if fm_match:
+        body_start = fm_match.end()
+    body_text = full_doc[body_start:]
+    masked_body = _mask_note_raw_html_preserving_offsets(
+        _mask_note_fences_preserving_offsets(body_text)
+    )
+
+    sections: list[tuple[list[str], _SourceSegment]] = []
+    header_matches = list(_NOTE_HEADER_RE.finditer(masked_body))
+    if header_matches:
+        preamble = _trim_source_segment(
+            full_doc, body_start, body_start + header_matches[0].start()
+        )
+        if preamble:
+            sections.append(([], preamble))
+        heading_stack: list[tuple[int, str]] = []
+        for idx, header_match in enumerate(header_matches):
+            level = len(header_match.group(1))
+            title = body_text[header_match.start(2) : header_match.end(2)].strip()
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            heading_stack.append((level, title))
+            heading_path = [h for _, h in heading_stack]
+            sec_start = body_start + header_match.end()
+            sec_end = (
+                body_start + header_matches[idx + 1].start()
+                if idx + 1 < len(header_matches)
+                else len(full_doc)
+            )
+            section_seg = _trim_source_segment(full_doc, sec_start, sec_end)
+            if section_seg:
+                sections.append((heading_path, section_seg))
+    else:
+        body_seg = _trim_source_segment(full_doc, body_start, len(full_doc))
+        if body_seg:
+            sections.append(([], body_seg))
+
+    chunks: list[ChunkResult] = []
+    for heading_path, section_seg in sections:
+        blocks = _split_note_blocks(full_doc, section_seg)
+        for block_seg, is_code in blocks:
+            pieces = _split_note_segment(
+                full_doc, block_seg, max_chars, overlap_chars, is_code
+            )
+            if not pieces:
+                raise ChunkSpanError(
+                    f"Note block at {block_seg.start}:{block_seg.end} produced no source-mapped chunks"
+                )
+            for piece in pieces:
+                if (
+                    not isinstance(piece.start, int)
+                    or not isinstance(piece.end, int)
+                    or piece.start < 0
+                    or piece.end > len(full_doc)
+                    or piece.start >= piece.end
+                    or full_doc[piece.start : piece.end] != piece.text
+                ):
+                    raise ChunkSpanError(
+                        f"Unmapped note chunk span {piece.start}:{piece.end}"
+                    )
+                line_start, line_end = line_index.span_to_lines(piece.start, piece.end)
+                chunks.append(
+                    ChunkResult(
+                        text=piece.text,
+                        heading_path=heading_path,
+                        chunk_index=0,
+                        document_title=document_title,
+                        chunk_type=_classify_note_chunk(piece.text, is_code),
+                        line_start=line_start,
+                        line_end=max(line_start, line_end),
+                        source_char_start=piece.start,
+                        source_char_end=piece.end,
+                    )
+                )
+
+    if not chunks and _note_body_has_indexable_content(full_doc):
+        raise ChunkSpanError("Non-empty note body produced zero source-mapped chunks")
+
+    for index, chunk in enumerate(chunks):
+        chunk.chunk_index = index
+    if [c.chunk_index for c in chunks] != list(range(len(chunks))):
+        raise ChunkSpanError("Note chunk indices are not contiguous from zero")
     return chunks

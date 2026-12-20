@@ -15,7 +15,18 @@ from unittest.mock import MagicMock
 import pytest
 
 from zocrates.rag.document_processor import DocumentProcessor, _open_meta_db
-from zocrates.rag.vector_store import ChunkResult, VectorStore
+from zocrates.rag.library_syncer import (
+    build_expected_note_index_record,
+    build_note_index_extra_metadata,
+    index_matches_note_snapshot,
+)
+from zocrates.rag.vector_store import (
+    NOTE_INDEX_SCHEMA_VERSION,
+    ChunkResult,
+    VectorStore,
+    _open_fts_db,
+)
+from zocrates.rag.zotero_db import ZoteroNote
 
 
 @pytest.fixture
@@ -153,3 +164,373 @@ class TestVectorStoreUpdateMetadata:
     def test_update_metadata_nonexistent_returns_false(self, store) -> None:
         updated = store.update_metadata("NONEXISTENT_KEY", {"key": "val"})
         assert updated is False
+
+
+class TestVectorStoreNoteIndex:
+    """Real-store tests for exact note snapshots and embed-before-delete rebuilds."""
+
+    @staticmethod
+    def _note() -> ZoteroNote:
+        return ZoteroNote(
+            note_id=777,
+            note_key="NOTEKEY1",
+            parent_item_id=10,
+            parent_item_key="PARENT10",
+            title="My Note",
+            note_html="<p>Hello alpha body.</p>",
+        )
+
+    @staticmethod
+    def _chunks() -> list[ChunkResult]:
+        return [
+            ChunkResult(
+                text="First note chunk alpha",
+                heading_path=["My Note"],
+                chunk_index=0,
+                document_title="My Note",
+                chunk_type="text",
+                line_start=8,
+                line_end=8,
+                source_char_start=100,
+                source_char_end=124,
+            ),
+            ChunkResult(
+                text="Second note chunk beta",
+                heading_path=["My Note", "Details"],
+                chunk_index=1,
+                document_title="My Note",
+                chunk_type="text",
+                line_start=11,
+                line_end=12,
+                source_char_start=130,
+                source_char_end=155,
+            ),
+        ]
+
+    def _ingest_note(self, store: VectorStore, note: ZoteroNote | None = None):
+        note = note or self._note()
+        chunks = self._chunks()
+        extra = build_note_index_extra_metadata(note, "My Note", "hash-abc")
+        store.ingest_note_document(note.note_key, note.note_id, chunks, extra)
+        expected = build_expected_note_index_record(note.note_key, note.note_id, chunks, extra)
+        return note, chunks, extra, expected
+
+    def test_snapshot_exact_projections_and_match(self, store) -> None:
+        note, chunks, extra, expected = self._ingest_note(store)
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(expected, snapshot) is True
+        assert len(snapshot["chroma_rows"]) == 2
+        row0 = next(r for r in snapshot["chroma_rows"] if r["id"] == "NOTEKEY1::0")
+        meta = row0["metadata"]
+        assert meta["content_type"] == "text/note"
+        assert meta["is_note"] is True
+        assert meta["is_standalone"] is False
+        assert meta["parent_item_key"] == "PARENT10"
+        assert meta["document_title"] == "My Note"
+        assert meta["source_hash"] == "hash-abc"
+        assert meta["note_index_version"] == NOTE_INDEX_SCHEMA_VERSION
+        assert meta["line_start"] == 8 and meta["line_end"] == 8
+        assert "image_path" not in meta
+        assert set(snapshot["chunk_meta_rows"].keys()) == {"NOTEKEY1::0", "NOTEKEY1::1"}
+        cm0 = snapshot["chunk_meta_rows"]["NOTEKEY1::0"]
+        assert cm0["parent_item_key"] == "PARENT10"
+        assert cm0["line_start"] == 8 and cm0["line_end"] == 8
+        assert sorted(snapshot["fts_rows"]) == sorted(expected["fts_rows"])
+
+    def test_snapshot_preserves_optional_truthy_fields_only(self, store) -> None:
+        chunks = [
+            ChunkResult(
+                text="Figure chunk gamma",
+                heading_path=["My Note"],
+                chunk_index=0,
+                document_title="My Note",
+                chunk_type="figure",
+                image_path="images/fig.png",
+                caption_source="vlm",
+                vlm_model="vision-model",
+                line_start=8,
+                line_end=9,
+            )
+        ]
+        note = self._note()
+        extra = build_note_index_extra_metadata(note, "My Note", "hash-fig")
+        store.ingest_note_document(note.note_key, note.note_id, chunks, extra)
+        expected = build_expected_note_index_record(note.note_key, note.note_id, chunks, extra)
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(expected, snapshot) is True
+        meta = snapshot["chroma_rows"][0]["metadata"]
+        assert meta["image_path"] == "images/fig.png"
+        assert meta["caption_source"] == "vlm"
+        assert meta["vlm_model"] == "vision-model"
+        cm = snapshot["chunk_meta_rows"]["NOTEKEY1::0"]
+        assert cm["image_path"] == "images/fig.png"
+        assert cm["caption_source"] == "vlm"
+        assert cm["vlm_model"] == "vision-model"
+
+    def test_stale_text_mismatch_detected(self, store) -> None:
+        note, chunks, extra, expected = self._ingest_note(store)
+        store.update_chunk_text_preserve_vector("NOTEKEY1::0", "Mutated stale text")
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(expected, snapshot) is False
+
+    def test_wrong_chunk_id_mismatch_detected(self, store) -> None:
+        note, chunks, extra, expected = self._ingest_note(store)
+        with _open_fts_db(store.fts_path) as conn:
+            conn.execute(
+                "UPDATE chunk_meta SET chunk_id = ? WHERE chunk_id = ?",
+                ("NOTEKEY1::99", "NOTEKEY1::0"),
+            )
+            conn.commit()
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(expected, snapshot) is False
+
+    def test_duplicate_fts_row_mismatch_detected(self, store) -> None:
+        note, chunks, extra, expected = self._ingest_note(store)
+        with _open_fts_db(store.fts_path) as conn:
+            conn.execute(
+                "INSERT INTO chunks_fts (chunk_id, item_key, chunk_text) VALUES (?, ?, ?)",
+                ("NOTEKEY1::0", note.note_key, chunks[0].text),
+            )
+            conn.commit()
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert len(snapshot["fts_rows"]) == 3
+        assert index_matches_note_snapshot(expected, snapshot) is False
+
+    def test_missing_required_note_fields_mismatch_detected(self, store) -> None:
+        note = self._note()
+        chunks = self._chunks()
+        # Generic ingest without note metadata leaves legacy rows missing required fields.
+        store.ingest_document(
+            note.note_key,
+            note.note_id,
+            chunks,
+            {"content_type": "text/note", "is_note": True, "parent_item_key": "PARENT10"},
+        )
+        extra = build_note_index_extra_metadata(note, "My Note", "hash-abc")
+        expected = build_expected_note_index_record(note.note_key, note.note_id, chunks, extra)
+        snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(expected, snapshot) is False
+
+    def test_parent_none_empty_normalization_in_matcher(self, store) -> None:
+        standalone = ZoteroNote(
+            note_id=888,
+            note_key="STANDNORM",
+            parent_item_id=None,
+            parent_item_key=None,
+            title="Standalone",
+            note_html="<p>Body.</p>",
+        )
+        chunks = self._chunks()
+        extra = build_note_index_extra_metadata(standalone, "Standalone", "hash-st")
+        store.ingest_note_document(standalone.note_key, standalone.note_id, chunks, extra)
+        expected = build_expected_note_index_record(
+            standalone.note_key, standalone.note_id, chunks, extra
+        )
+        assert expected["chroma_rows"]["STANDNORM::0"]["metadata"]["parent_item_key"] == ""
+        snapshot = store.get_note_index_snapshot(standalone.note_key)
+        snapshot["chroma_rows"][0]["metadata"]["parent_item_key"] = None
+        snapshot["chunk_meta_rows"]["STANDNORM::0"]["parent_item_key"] = None
+        assert index_matches_note_snapshot(expected, snapshot) is True
+
+    def test_snapshot_read_error_propagates(self, store, monkeypatch) -> None:
+        self._ingest_note(store)
+        original_get = store._collection.get
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("chroma read failed")
+
+        monkeypatch.setattr(store._collection, "get", _boom)
+        with pytest.raises(RuntimeError, match="chroma read failed"):
+            store.get_note_index_snapshot("NOTEKEY1")
+        monkeypatch.setattr(store._collection, "get", original_get)
+
+    def test_failed_collection_rebind_preserves_identity_and_retry_converges(
+        self, store, monkeypatch
+    ) -> None:
+        note, _old_chunks, _old_extra, old_expected = self._ingest_note(store)
+        old_name = store.active_collection_name
+        old_collection = store._collection
+        old_snapshot = store.get_note_index_snapshot(note.note_key)
+
+        # Switch the embedder to a new dimension and fail the first rebind.
+        store._embedder.side_effect = lambda texts, **kwargs: [[0.1] * 384 for _ in texts]
+
+        class _FlakyCollectionClient:
+            def __init__(self, inner) -> None:
+                self._inner = inner
+                self.fail_remaining = 1
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def get_or_create_collection(self, *args, **kwargs):
+                if self.fail_remaining > 0:
+                    self.fail_remaining -= 1
+                    raise RuntimeError("collection create failed")
+                return self._inner.get_or_create_collection(*args, **kwargs)
+
+        flaky_client = _FlakyCollectionClient(store._client)
+        monkeypatch.setattr(store, "_client", flaky_client)
+
+        new_chunks = [
+            ChunkResult(
+                text="Rebound dimension chunk",
+                heading_path=["My Note"],
+                chunk_index=0,
+                document_title="My Note",
+                chunk_type="text",
+                line_start=8,
+                line_end=8,
+            )
+        ]
+        new_extra = build_note_index_extra_metadata(note, "My Note", "hash-newdim")
+
+        with pytest.raises(RuntimeError, match="collection create failed"):
+            store.ingest_note_document(note.note_key, note.note_id, new_chunks, new_extra)
+
+        # Active identity and collection must remain unchanged after the failed rebind.
+        assert store.active_collection_name == old_name
+        assert store._collection is old_collection
+        assert store.get_note_index_snapshot(note.note_key) == old_snapshot
+        assert index_matches_note_snapshot(
+            old_expected, store.get_note_index_snapshot(note.note_key)
+        )
+
+        # Retrying with the same new dimension must rebind and converge on a new collection.
+        store.ingest_note_document(note.note_key, note.note_id, new_chunks, new_extra)
+        assert store.active_collection_name != old_name
+        assert "384d" in store.active_collection_name
+        assert store._collection is not old_collection
+        assert store._collection.metadata["dimension"] == "384"
+        new_expected = build_expected_note_index_record(
+            note.note_key, note.note_id, new_chunks, new_extra
+        )
+        new_snapshot = store.get_note_index_snapshot(note.note_key)
+        assert index_matches_note_snapshot(new_expected, new_snapshot)
+        assert [row["id"] for row in new_snapshot["chroma_rows"]] == [note.note_key + "::0"]
+
+    def test_ingest_note_embedding_failure_preserves_old_rows(self, store) -> None:
+        note, old_chunks, extra, old_expected = self._ingest_note(store)
+        old_snapshot = store.get_note_index_snapshot(note.note_key)
+        store._embedder.side_effect = RuntimeError("network embed failure")
+        new_chunks = [
+            ChunkResult(
+                text="Replacement chunk",
+                heading_path=["My Note"],
+                chunk_index=0,
+                document_title="My Note",
+                chunk_type="text",
+                line_start=8,
+                line_end=8,
+            )
+        ]
+        with pytest.raises(RuntimeError, match="network embed failure"):
+            store.ingest_note_document(note.note_key, note.note_id, new_chunks, extra)
+        assert store.get_note_index_snapshot(note.note_key) == old_snapshot
+        assert index_matches_note_snapshot(old_expected, store.get_note_index_snapshot(note.note_key))
+
+    def test_ingest_note_embedding_validation_failure_preserves_old_rows(self, store) -> None:
+        note, old_chunks, extra, old_expected = self._ingest_note(store)
+        old_snapshot = store.get_note_index_snapshot(note.note_key)
+        # Wrong embedding count
+        store._embedder.side_effect = lambda texts, **kwargs: [[0.1] * 768]
+        new_chunks = self._chunks()
+        with pytest.raises(ValueError, match="vectors for"):
+            store.ingest_note_document(note.note_key, note.note_id, new_chunks, extra)
+        assert store.get_note_index_snapshot(note.note_key) == old_snapshot
+        # Empty embedding / inconsistent dims also validate before delete
+        store._embedder.side_effect = lambda texts, **kwargs: [[0.1] * 768, []]
+        with pytest.raises(ValueError, match="empty vector"):
+            store.ingest_note_document(note.note_key, note.note_id, new_chunks, extra)
+        assert store.get_note_index_snapshot(note.note_key) == old_snapshot
+
+    def test_ingest_note_post_embed_write_fault_retry_converges(self, store, monkeypatch) -> None:
+        note, old_chunks, extra, old_expected = self._ingest_note(store)
+        new_chunks = [
+            ChunkResult(
+                text="New chunk content",
+                heading_path=["My Note"],
+                chunk_index=0,
+                document_title="My Note",
+                chunk_type="text",
+                line_start=8,
+                line_end=8,
+            )
+        ]
+        original_writer = store._write_document_chunks
+        calls = {"count": 0}
+
+        def _fault_once(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise RuntimeError("fts write fault")
+            return original_writer(*args, **kwargs)
+
+        monkeypatch.setattr(store, "_write_document_chunks", _fault_once)
+        with pytest.raises(RuntimeError, match="fts write fault"):
+            store.ingest_note_document(note.note_key, note.note_id, new_chunks, extra)
+        # Old rows were removed after embeddings succeeded, leaving a mismatch.
+        after_fault = store.get_note_index_snapshot(note.note_key)
+        new_expected = build_expected_note_index_record(note.note_key, note.note_id, new_chunks, extra)
+        assert index_matches_note_snapshot(new_expected, after_fault) is False
+        assert index_matches_note_snapshot(old_expected, after_fault) is False
+        # Retry succeeds and converges.
+        store.ingest_note_document(note.note_key, note.note_id, new_chunks, extra)
+        assert index_matches_note_snapshot(new_expected, store.get_note_index_snapshot(note.note_key))
+
+    def test_shared_writer_parity_between_generic_and_note_ingest(self, store) -> None:
+        chunks = [
+            ChunkResult(
+                text="Shared parity chunk",
+                heading_path=["Heading"],
+                chunk_index=0,
+                document_title="Doc",
+                chunk_type="text",
+                image_path="images/x.png",
+                caption_source="vlm",
+                vlm_model="model-x",
+                line_start=2,
+                line_end=3,
+            )
+        ]
+        generic_extra = {
+            "content_type": "text/note",
+            "is_note": True,
+            "parent_item_key": "PARENT",
+            "document_title": "Doc",
+            "source_hash": "hash-same",
+            "is_standalone": False,
+            "note_index_version": NOTE_INDEX_SCHEMA_VERSION,
+        }
+        store.ingest_document("GENKEY", 55, chunks, generic_extra)
+        store.ingest_note_document("NOTEKEY", 55, chunks, generic_extra)
+        generic_snapshot = store.get_note_index_snapshot("GENKEY")
+        note_snapshot = store.get_note_index_snapshot("NOTEKEY")
+        generic_meta = generic_snapshot["chroma_rows"][0]["metadata"]
+        note_meta = note_snapshot["chroma_rows"][0]["metadata"]
+        assert {k: v for k, v in generic_meta.items() if k not in ("item_key", "chunk_id")} == {
+            k: v for k, v in note_meta.items() if k not in ("item_key", "chunk_id")
+        }
+        generic_cm = generic_snapshot["chunk_meta_rows"]["GENKEY::0"]
+        note_cm = note_snapshot["chunk_meta_rows"]["NOTEKEY::0"]
+        assert {k: v for k, v in generic_cm.items() if k not in ("item_key", "chunk_id")} == {
+            k: v for k, v in note_cm.items() if k not in ("item_key", "chunk_id")
+        }
+        assert generic_snapshot["chroma_rows"][0]["text_sha256"] == note_snapshot["chroma_rows"][0]["text_sha256"]
+
+    def test_generic_ingest_still_deletes_before_embedding(self, store) -> None:
+        chunks = [
+            ChunkResult(
+                text="Generic chunk",
+                heading_path=["H"],
+                chunk_index=0,
+                document_title="Generic",
+            )
+        ]
+        store.ingest_document("GENSTILL", 1, chunks, {"parent_item_key": None})
+        assert store.is_ingested("GENSTILL") is True
+        store._embedder.side_effect = RuntimeError("embed fail generic")
+        with pytest.raises(RuntimeError, match="embed fail generic"):
+            store.ingest_document("GENSTILL", 1, chunks, {"parent_item_key": None})
+        # Generic path keeps its existing delete-before-embed ordering.
+        assert store.is_ingested("GENSTILL") is False

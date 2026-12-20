@@ -1707,8 +1707,8 @@ def test_resolve_bundle_dir_pdf_priority(tmp_path: Path):
 
 
 def test_materialize_note_bundle_fast_path_unchanged(tmp_path: Path):
-    """When bundle exists and source_hash matches, return immediately without re-writing."""
-    from zocrates.rag.document_processor import materialize_note_bundle
+    """Matching metadata does NOT skip rewrite when document.md raw bytes differ."""
+    from zocrates.rag.document_processor import compose_note_bundle_document, materialize_note_bundle
     from zocrates.rag.zotero_db import ZoteroNote
 
     note = ZoteroNote(
@@ -1727,10 +1727,15 @@ def test_materialize_note_bundle_fast_path_unchanged(tmp_path: Path):
     (note_dir / "document.md").write_text("pre-existing document.md", encoding="utf-8")
 
     expected_hash = hashlib.sha256(note.note_html.encode("utf-8")).hexdigest()
+    expected_full_doc = compose_note_bundle_document(note).full_doc
 
     mock_processor = MagicMock()
     mock_processor._cache_dir = cache_dir
-    mock_processor.get_metadata.return_value = {"source_hash": expected_hash}
+    mock_processor.get_metadata.return_value = {
+        "source_hash": expected_hash,
+        "title": "Fast Path Test",
+        "parent_item_key": None,
+    }
 
     mock_syncer = MagicMock()
     mock_syncer.processor = mock_processor
@@ -1738,8 +1743,9 @@ def test_materialize_note_bundle_fast_path_unchanged(tmp_path: Path):
     resolved_dir, resolved_key = materialize_note_bundle(note, mock_syncer, cache_dir)
     assert resolved_key == "FASTPATH1"
     assert resolved_dir == note_dir
-    # Content must NOT have been overwritten
-    assert (note_dir / "document.md").read_text(encoding="utf-8") == "pre-existing document.md"
+    # Mismatched raw bytes bypass the fast path and rewrite canonical UTF-8 bytes.
+    assert (note_dir / "document.md").read_bytes() == expected_full_doc.encode("utf-8")
+    assert (note_dir / "document.md").read_text(encoding="utf-8") != "pre-existing document.md"
 
 
 def test_resolve_bundle_dir_notes_only_fallback_notice(tmp_path: Path):
@@ -1804,11 +1810,31 @@ def _make_syncer_stub(cache_dir: Path) -> "object":
     from zocrates.rag.library_syncer import LibrarySyncer
 
     syncer = LibrarySyncer.__new__(LibrarySyncer)
+    syncer._zotero_data_dir = cache_dir.parent
     syncer.db = MagicMock()
+    syncer.db.is_item_active.return_value = True
     syncer.processor = MagicMock()
     syncer.processor._cache_dir = cache_dir
     syncer.store = MagicMock()
+    syncer.store.get_note_index_snapshot.return_value = {
+        "chroma_rows": [],
+        "chunk_meta_rows": {},
+        "fts_rows": [],
+    }
     return syncer
+
+
+def _canonical_materialize(note, syncer, cache_dir_arg=None, *, parts=None):
+    """Fake materialize_note_bundle that writes canonical note bytes into the bundle."""
+    from zocrates.rag.document_processor import compose_note_bundle_document
+
+    base = cache_dir_arg if cache_dir_arg is not None else syncer.processor._cache_dir
+    note_dir = base / note.note_key
+    note_dir.mkdir(parents=True, exist_ok=True)
+    if parts is None:
+        parts = compose_note_bundle_document(note)
+    (note_dir / "document.md").write_bytes(parts.full_doc.encode("utf-8"))
+    return note_dir, note.note_key
 
 
 @pytest.mark.asyncio
@@ -1830,12 +1856,13 @@ async def test_ingest_item_materializes_child_note_bundle(tmp_path: Path):
         note_html="<p>Child note content.</p>",
     )
     syncer.db.get_notes_for_item.return_value = [note]
+    syncer.db.get_note_by_key.return_value = note
     syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.store.ingest_note_document.return_value = None
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
-        return_value=(cache_dir / "CHILDN01", "CHILDN01"),
+        side_effect=_canonical_materialize,
     ) as mock_materialize:
         result = await syncer._ingest_item(10, "PARENT10", "Paper Title")
 
@@ -1844,11 +1871,15 @@ async def test_ingest_item_materializes_child_note_bundle(tmp_path: Path):
     args, kwargs = mock_materialize.call_args
     assert args[0] is note
     assert args[1] is syncer
+    syncer.store.ingest_note_document.assert_called_once()
+    extra = syncer.store.ingest_note_document.call_args[0][3]
+    assert extra["parent_item_key"] == "PARENT10"
+    assert extra["is_standalone"] is False
 
 
 @pytest.mark.asyncio
-async def test_ingest_item_skips_materialization_when_bundle_exists(tmp_path: Path):
-    """_ingest_item does not re-materialize an existing non-stale note bundle."""
+async def test_ingest_item_materializes_note_even_when_bundle_exists(tmp_path: Path):
+    """_ingest_item calls materialize_note_bundle even when document.md exists (idempotency delegated)."""
     from zocrates.rag.zotero_db import ZoteroNote
 
     cache_dir = tmp_path / "corpus"
@@ -1867,17 +1898,18 @@ async def test_ingest_item_skips_materialization_when_bundle_exists(tmp_path: Pa
         note_html="<p>Content.</p>",
     )
     syncer.db.get_notes_for_item.return_value = [note]
+    syncer.db.get_note_by_key.return_value = note
     syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.store.ingest_note_document.return_value = None
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
-        return_value=(note_dir, "CHILDN02"),
+        side_effect=_canonical_materialize,
     ) as mock_materialize:
         result = await syncer._ingest_item(10, "PARENT10", "Paper Title")
 
     assert result == "processed"
-    mock_materialize.assert_not_called()
+    mock_materialize.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -1901,12 +1933,13 @@ async def test_ingest_item_force_rematerializes_existing_bundle(tmp_path: Path):
         note_html="<p>Content.</p>",
     )
     syncer.db.get_notes_for_item.return_value = [note]
+    syncer.db.get_note_by_key.return_value = note
     syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.store.ingest_note_document.return_value = None
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
-        return_value=(note_dir, "CHILDN03"),
+        side_effect=_canonical_materialize,
     ) as mock_materialize:
         result = await syncer._ingest_item(10, "PARENT10", "Paper Title", force=True)
 
@@ -1923,7 +1956,7 @@ async def test_ingest_standalone_note_materializes_bundle(tmp_path: Path):
     cache_dir.mkdir()
     syncer = _make_syncer_stub(cache_dir)
     syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.store.ingest_note_document.return_value = None
     note = ZoteroNote(
         note_id=4,
         note_key="STANDN01",
@@ -1932,10 +1965,11 @@ async def test_ingest_standalone_note_materializes_bundle(tmp_path: Path):
         title="Standalone Note",
         note_html="<p>Standalone content.</p>",
     )
+    syncer.db.get_note_by_key.return_value = note
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
-        return_value=(cache_dir / "STANDN01", "STANDN01"),
+        side_effect=_canonical_materialize,
     ) as mock_materialize:
         result = await syncer._ingest_standalone_note(note)
 
@@ -1947,8 +1981,8 @@ async def test_ingest_standalone_note_materializes_bundle(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_ingest_standalone_note_skips_materialization_when_bundle_exists(tmp_path: Path):
-    """_ingest_standalone_note skips materialization for an existing bundle (non-force)."""
+async def test_ingest_standalone_note_materializes_even_when_bundle_exists(tmp_path: Path):
+    """_ingest_standalone_note calls materialize_note_bundle even when document.md exists (idempotency delegated)."""
     from zocrates.rag.zotero_db import ZoteroNote
 
     cache_dir = tmp_path / "corpus"
@@ -1958,7 +1992,7 @@ async def test_ingest_standalone_note_skips_materialization_when_bundle_exists(t
 
     syncer = _make_syncer_stub(cache_dir)
     syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.store.ingest_note_document.return_value = None
     note = ZoteroNote(
         note_id=5,
         note_key="STANDN02",
@@ -1967,15 +2001,16 @@ async def test_ingest_standalone_note_skips_materialization_when_bundle_exists(t
         title="Standalone Note",
         note_html="<p>Standalone content.</p>",
     )
+    syncer.db.get_note_by_key.return_value = note
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
-        return_value=(note_dir, "STANDN02"),
+        side_effect=_canonical_materialize,
     ) as mock_materialize:
         result = await syncer._ingest_standalone_note(note)
 
     assert result == "processed"
-    mock_materialize.assert_not_called()
+    mock_materialize.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -2050,8 +2085,8 @@ def test_materialize_notes_script_empty_library(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_ingest_item_materialization_failure_does_not_block_vector_ingestion(tmp_path: Path):
-    """When materialize_note_bundle raises, child note vector ingestion still succeeds."""
+async def test_ingest_item_materialization_failure_aborts_note_indexing(tmp_path: Path):
+    """When materialize_note_bundle raises, child note indexing aborts without store writes."""
     from zocrates.rag.zotero_db import ZoteroNote
 
     note = ZoteroNote(
@@ -2060,7 +2095,7 @@ async def test_ingest_item_materialization_failure_does_not_block_vector_ingesti
         parent_item_id=10,
         parent_item_key="PARENT10",
         title="Note with failed materialization",
-        note_html="<p>This note still gets vector indexed.</p>",
+        note_html="<p>This note must not be vector indexed without a verified bundle.</p>",
     )
 
     cache_dir = tmp_path / "cache"
@@ -2068,8 +2103,8 @@ async def test_ingest_item_materialization_failure_does_not_block_vector_ingesti
     syncer = _make_syncer_stub(cache_dir)
     syncer.db.get_attachments.return_value = []
     syncer.db.get_notes_for_item.return_value = [note]
-    syncer.store.is_ingested.return_value = False
-    syncer.store.ingest_document.return_value = None
+    syncer.db.get_note_by_key.return_value = note
+    syncer.store.ingest_note_document.return_value = None
 
     with patch(
         "zocrates.rag.library_syncer.materialize_note_bundle",
@@ -2077,12 +2112,9 @@ async def test_ingest_item_materialization_failure_does_not_block_vector_ingesti
     ) as mock_materialize:
         status = await syncer._ingest_item(10, "PARENT10", "Parent Title")
 
-    assert status == "processed"
+    assert status == "skipped"
     mock_materialize.assert_called_once()
-    # Vector store must still have received the document
-    syncer.store.ingest_document.assert_called_once()
-    args, kwargs = syncer.store.ingest_document.call_args
-    assert args[0] == "FAILNOTE1"  # note_key
+    syncer.store.ingest_note_document.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -2105,11 +2137,21 @@ async def test_ingest_standalone_note_force_rematerializes_existing_bundle(tmp_p
         note_html="<p>Standalone text.</p>",
     )
     syncer = _make_syncer_stub(cache_dir)
+    syncer.db.get_note_by_key.return_value = note
+    syncer.store.ingest_note_document.return_value = None
 
-    with patch("zocrates.rag.library_syncer.materialize_note_bundle") as mock_materialize:
-        await syncer._ingest_standalone_note(note, force=True)
+    with patch(
+        "zocrates.rag.library_syncer.materialize_note_bundle",
+        side_effect=_canonical_materialize,
+    ) as mock_materialize:
+        result = await syncer._ingest_standalone_note(note, force=True)
 
-    mock_materialize.assert_called_once_with(note, syncer)
+    assert result == "processed"
+    mock_materialize.assert_called_once()
+    args, kwargs = mock_materialize.call_args
+    assert args[0] is note
+    assert args[1] is syncer
+    assert kwargs["parts"] is not None
 
 
 def test_extract_compact_toc_outline_normal_and_level_folding(tmp_path: Path):
