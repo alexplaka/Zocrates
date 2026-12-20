@@ -266,6 +266,9 @@ async def compute_sentence_attribution(
         Attribution result dictionary.
     """
     import litellm
+    from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
+
+    suppress_litellm_debug_info()
 
     if not model:
         from zocrates.config import get_sentence_attribution_model

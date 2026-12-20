@@ -29,6 +29,9 @@ from zocrates.config import (
     get_zocrates_data_dir,
     load_zocrates_config,
 )
+from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
+
+suppress_litellm_debug_info()
 
 logger = logging.getLogger(__name__)
 

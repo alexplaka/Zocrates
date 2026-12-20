@@ -307,6 +307,9 @@ def get_model_rates(
     # 3. LiteLLM secondary fallback
     try:
         import litellm
+        from zocrates.utils.litellm_runtime import suppress_litellm_debug_info
+
+        suppress_litellm_debug_info()
         prompt_cost, comp_cost = litellm.cost_per_token(
             model=norm_id, prompt_tokens=1000, completion_tokens=1000
         )
