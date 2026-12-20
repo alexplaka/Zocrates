@@ -350,10 +350,10 @@ def test_startup_sweep_isolates_note_failures(mock_syncer_environment, monkeypat
 
     original = materialize_note_bundle
 
-    def _flaky_materialize(note, syncer_arg, cache_dir_arg=None):
+    def _flaky_materialize(note, syncer_arg, cache_dir_arg=None, *, parts=None):
         if note.note_key == "NOTE_BAD":
             raise RuntimeError("simulated materialize failure")
-        return original(note, syncer_arg, cache_dir_arg)
+        return original(note, syncer_arg, cache_dir_arg, parts=parts)
 
     # refresh_note_bundles resolves materialize_note_bundle via the module-level
     # import in library_syncer, so patching that binding injects the failure.

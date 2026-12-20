@@ -1896,6 +1896,8 @@ def materialize_note_bundle(
     note: Any,
     syncer: Any,
     cache_dir: Path | None = None,
+    *,
+    parts: NoteBundleParts | None = None,
 ) -> tuple[Path, str]:
     """Create or refresh an OKF bundle for a Zotero note in the markdown cache.
 
@@ -1918,13 +1920,17 @@ def materialize_note_bundle(
         syncer: The active ``LibrarySyncer`` instance (provides ``processor``).
         cache_dir: Override for the cache directory; defaults to
             ``syncer.processor._cache_dir``.
+        parts: Optional precomputed canonical :class:`NoteBundleParts` for
+            ``note``; when supplied it is reused without recomposing or hashing
+            the note HTML.
 
     Returns:
         Tuple of ``(note_dir, note.note_key)``.
     """
     effective_cache_dir: Path = cache_dir if cache_dir is not None else syncer.processor._cache_dir
     note_dir = effective_cache_dir / note.note_key
-    parts = compose_note_bundle_document(note)
+    if parts is None:
+        parts = compose_note_bundle_document(note)
     title = parts.title
     parent_key_stored = note.parent_item_key or None
     current_hash = parts.source_hash

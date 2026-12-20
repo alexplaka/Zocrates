@@ -1824,14 +1824,15 @@ def _make_syncer_stub(cache_dir: Path) -> "object":
     return syncer
 
 
-def _canonical_materialize(note, syncer, cache_dir_arg=None):
+def _canonical_materialize(note, syncer, cache_dir_arg=None, *, parts=None):
     """Fake materialize_note_bundle that writes canonical note bytes into the bundle."""
     from zocrates.rag.document_processor import compose_note_bundle_document
 
     base = cache_dir_arg if cache_dir_arg is not None else syncer.processor._cache_dir
     note_dir = base / note.note_key
     note_dir.mkdir(parents=True, exist_ok=True)
-    parts = compose_note_bundle_document(note)
+    if parts is None:
+        parts = compose_note_bundle_document(note)
     (note_dir / "document.md").write_bytes(parts.full_doc.encode("utf-8"))
     return note_dir, note.note_key
 
@@ -2146,7 +2147,11 @@ async def test_ingest_standalone_note_force_rematerializes_existing_bundle(tmp_p
         result = await syncer._ingest_standalone_note(note, force=True)
 
     assert result == "processed"
-    mock_materialize.assert_called_once_with(note, syncer)
+    mock_materialize.assert_called_once()
+    args, kwargs = mock_materialize.call_args
+    assert args[0] is note
+    assert args[1] is syncer
+    assert kwargs["parts"] is not None
 
 
 def test_extract_compact_toc_outline_normal_and_level_folding(tmp_path: Path):

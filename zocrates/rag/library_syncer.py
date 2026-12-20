@@ -33,6 +33,7 @@ from zocrates.config import (
 )
 from zocrates.rag.document_processor import (
     DocumentProcessor,
+    NoteBundleParts,
     compose_note_bundle_document,
     materialize_note_bundle,
     note_bundle_has_indexable_content,
@@ -361,6 +362,62 @@ class LibrarySyncer:
             if regenerate_index:
                 self.processor.regenerate_root_index()
 
+    def _reconcile_note_index_locked(
+        self,
+        live: ZoteroNote,
+        parts: NoteBundleParts,
+        *,
+        force: bool = False,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> str:
+        """Reconcile a note's Chroma/FTS index from already-verified bundle bytes.
+
+        Caller must hold the per-note lock and must already have verified that the
+        bundle's ``document.md`` matches the canonical ``parts.full_doc`` bytes.
+        Returns ``"skipped"``, ``"cleared"``, ``"processed"``, or ``"cancelled"``.
+        Failures propagate so callers leave a snapshot mismatch for the next
+        sweep to retry (no durable pending state is written).
+        """
+        if cancel_check is not None and cancel_check():
+            return "cancelled"
+
+        title = parts.title
+        source_hash = parts.source_hash
+        chunks = chunk_note_bundle_document(
+            parts.full_doc,
+            document_title=title,
+            max_chars=CHUNK_MAX_CHARS,
+            overlap_chars=CHUNK_OVERLAP_CHARS,
+        )
+        has_indexable_content = note_bundle_has_indexable_content(parts.full_doc)
+        if not chunks and has_indexable_content:
+            raise ChunkSpanError(
+                f"Non-empty note bundle produced zero chunks for {live.note_key}"
+            )
+
+        extra_metadata = build_note_index_extra_metadata(live, title, source_hash)
+        expected_record = build_expected_note_index_record(
+            live.note_key, live.note_id, chunks, extra_metadata
+        )
+
+        if not force:
+            snapshot = self.store.get_note_index_snapshot(live.note_key)
+            if index_matches_note_snapshot(expected_record, snapshot):
+                return "skipped"
+
+        if not chunks:
+            if has_indexable_content:
+                raise ChunkSpanError(
+                    f"Non-empty note bundle produced zero chunks for {live.note_key}"
+                )
+            self.store.delete_document(live.note_key)
+            return "cleared"
+
+        self.store.ingest_note_document(
+            live.note_key, live.note_id, chunks, extra_metadata
+        )
+        return "processed"
+
     def _sync_note_index(
         self,
         note: ZoteroNote,
@@ -368,11 +425,15 @@ class LibrarySyncer:
         force: bool = False,
         cancel_check: Callable[[], bool] | None = None,
     ) -> str:
-        """Reconcile one note's Chroma/FTS index against its live canonical bundle.
+        """Validate one note's canonical bundle and reconcile its Chroma/FTS index.
 
-        Runs inside the per-note lock. Returns ``"skipped"``, ``"cleared"``, or
-        ``"processed"``. Failures propagate so callers leave a snapshot mismatch
-        for the next sweep to retry (no durable pending state is written).
+        Runs inside the per-note lock with a single ``cancel_check`` poll at
+        entry, revalidates the live note once, composes canonical ``parts``
+        once, materializes and verifies the bundle bytes, then delegates index
+        reconciliation to ``_reconcile_note_index_locked``. Returns ``'skipped'``,
+        ``'cleared'``, or ``'processed'``. Failures propagate so callers leave a
+        snapshot mismatch for the next sweep to retry (no durable pending state
+        is written).
         """
         with self._note_lock(note.note_key):
             if cancel_check is not None and cancel_check():
@@ -383,7 +444,7 @@ class LibrarySyncer:
 
             parts = compose_note_bundle_document(live)
             full_doc_bytes = parts.full_doc.encode("utf-8")
-            note_dir, _ = materialize_note_bundle(live, self)
+            note_dir, _ = materialize_note_bundle(live, self, parts=parts)
             doc_path = Path(note_dir) / "document.md"
             try:
                 actual_bytes = doc_path.read_bytes()
@@ -396,52 +457,28 @@ class LibrarySyncer:
                     f"Note bundle document.md bytes differ from canonical composition for {live.note_key}"
                 )
 
-            title = parts.title
-            source_hash = parts.source_hash
-            chunks = chunk_note_bundle_document(
-                parts.full_doc,
-                document_title=title,
-                max_chars=CHUNK_MAX_CHARS,
-                overlap_chars=CHUNK_OVERLAP_CHARS,
-            )
-            has_indexable_content = note_bundle_has_indexable_content(parts.full_doc)
-            if not chunks and has_indexable_content:
-                raise ChunkSpanError(
-                    f"Non-empty note bundle produced zero chunks for {live.note_key}"
-                )
-
-            extra_metadata = build_note_index_extra_metadata(live, title, source_hash)
-            expected_record = build_expected_note_index_record(
-                live.note_key, live.note_id, chunks, extra_metadata
-            )
-
-            if not force:
-                snapshot = self.store.get_note_index_snapshot(live.note_key)
-                if index_matches_note_snapshot(expected_record, snapshot):
-                    return "skipped"
-
-            if not chunks:
-                if has_indexable_content:
-                    raise ChunkSpanError(
-                        f"Non-empty note bundle produced zero chunks for {live.note_key}"
-                    )
-                self.store.delete_document(live.note_key)
-                return "cleared"
-
-            self.store.ingest_note_document(
-                live.note_key, live.note_id, chunks, extra_metadata
-            )
-            return "processed"
+            return self._reconcile_note_index_locked(live, parts, force=force)
 
     def sync_metadata_staleness(
-        self, cancel_check: Callable[[], bool] | None = None
+        self,
+        cancel_check: Callable[[], bool] | None = None,
+        *,
+        reconciled_note_keys_out: set[str] | None = None,
     ) -> dict[str, int]:
         """Scan cached bundles and synchronize frontmatter and FTS5 for any modified in Zotero.
 
-        Executes a <5ms batched staleness check comparing conversion_meta.db against
+        Runs a batched staleness check comparing conversion_meta.db against
         zotero.sqlite. If items are stale, updates their YAML frontmatter, toc.json,
         chunks_fts Chunk 0, and Chroma metadata without re-running document converters
         or OCR engines.
+
+        Also refreshes drifted note bundles and reconciles their note index rows.
+
+        Args:
+            cancel_check: Optional cooperative-cancel predicate forwarded to the note
+                bundle sweep.
+            reconciled_note_keys_out: Optional set receiving note keys whose bundle and
+                index reconciliation completed successfully in the note sweep.
 
         Returns:
             Summary dict containing counts of total, updated, skipped, and errored items,
@@ -458,7 +495,10 @@ class LibrarySyncer:
         # Writer 5 counterpart of the frontmatter sweep: refresh note bundles whose
         # content, parent, or title drifted, then reconcile their search index rows.
         try:
-            notes_res = self.refresh_note_bundles(cancel_check=cancel_check)
+            notes_res = self.refresh_note_bundles(
+                cancel_check=cancel_check,
+                reconciled_keys_out=reconciled_note_keys_out,
+            )
         except Exception as exc:
             logger.warning("Note bundle sweep failed: %s", exc)
             notes_res = {
@@ -503,19 +543,40 @@ class LibrarySyncer:
         return res
 
     def refresh_note_bundles(
-        self, cancel_check: Callable[[], bool] | None = None
+        self,
+        cancel_check: Callable[[], bool] | None = None,
+        *,
+        reconciled_keys_out: set[str] | None = None,
     ) -> dict[str, int]:
         """Re-materialize drifted note bundles and reconcile their search index rows.
 
         Keeps the preliminary fail-open parent-activity filter, then per note under
-        the per-note lock: revalidates live state, verifies/refreshes the bundle
-        (metadata hash/title/parent AND raw ``document.md`` bytes), and only after
-        the bundle is verified current calls ``_sync_note_index()`` so legacy,
+        the per-note lock: revalidates live state, composes canonical parts once,
+        verifies/refreshes the bundle (metadata hash/title/parent AND raw
+        ``document.md`` bytes), and only after the bundle is verified calls
+        ``_reconcile_note_index_locked()`` with those precomputed parts so legacy,
         stale, or partial indexes reconcile even when the bundle was already current.
 
         Notes whose parent item is trashed are skipped: ``get_all_notes()`` only filters
         the note's own ``deletedItems`` row, and the orphan janitor purges parent-deleted
         notes in the same sweep, so materializing them would repeat on every sweep.
+
+        Eventual-consistency semantics: every note is reconciled from a single
+        revalidated snapshot (live note revalidation, canonical composition, and
+        bundle/index writes are not cross-snapshot atomic). An external Zotero edit
+        landing after revalidation/composition can leave the bundle or index briefly
+        stale until the next sweep, while any refresh/index failure or cancellation
+        leaves the note eligible for retry.
+
+        Args:
+            cancel_check: Optional cooperative-cancel predicate polled at the loop
+                top and at index-reconciliation entry.
+            reconciled_keys_out: Optional set receiving note keys that were
+                successfully revalidated, had their bundle verified or materialized,
+                and completed index reconciliation without error. Inactive notes,
+                failures, and cancellations are not recorded, leaving those notes
+                eligible for retry in ``full_sync``'s standalone-note loop and the
+                next sweep.
 
         Returns:
             Additive counts: ``refreshed``/``skipped``/``errored`` for bundles and
@@ -592,7 +653,7 @@ class LibrarySyncer:
                         bundle_verified = True
                     else:
                         try:
-                            materialize_note_bundle(live, self)
+                            materialize_note_bundle(live, self, parts=parts)
                             if not doc_path.exists() or doc_path.read_bytes() != full_doc_bytes:
                                 raise RuntimeError(
                                     f"Note bundle document.md bytes differ after materialization for {live.note_key}"
@@ -608,8 +669,8 @@ class LibrarySyncer:
 
                     if bundle_verified:
                         try:
-                            status = self._sync_note_index(
-                                live, cancel_check=cancel_check
+                            status = self._reconcile_note_index_locked(
+                                live, parts, cancel_check=cancel_check
                             )
                             if status == "processed":
                                 counts["indexed"] += 1
@@ -617,6 +678,11 @@ class LibrarySyncer:
                                 counts["cleared"] += 1
                             else:
                                 counts["index_skipped"] += 1
+                            if (
+                                status != "cancelled"
+                                and reconciled_keys_out is not None
+                            ):
+                                reconciled_keys_out.add(live.note_key)
                         except Exception as exc:
                             logger.warning(
                                 "Note index sync failed for %s: %s", live.note_key, exc
@@ -635,6 +701,12 @@ class LibrarySyncer:
         cancel_check: Callable[[], bool] | None = None,
     ) -> dict:
         """Scan every item, note, and standalone attachment in the library and ingest those not yet indexed.
+
+        The initial metadata/note sweep reconciles note bundles from a single
+        revalidated snapshot per note; an external Zotero edit landing after
+        revalidation/composition can be briefly stale until the next sweep, while a
+        failed or cancelled note reconciliation leaves that note eligible for retry
+        in the standalone-note loop below.
 
         Additive Phase 7 onboarding parameters (backward compatible):
 
@@ -696,10 +768,17 @@ class LibrarySyncer:
         consecutive_failures = 0
         cancelled = False
         auto_aborted = False
-        # Synchronize metadata for existing bundles modified in Zotero
+        reconciled_note_keys: set[str] = set()
+        # Synchronize metadata for existing bundles modified in Zotero. The note
+        # sweep reconciles note bundles and indexes independently first so parent
+        # attachment failures and cancellation preserve note coverage; the item and
+        # standalone-note loops below skip already-reconciled notes and retry only
+        # notes whose sweep reconciliation failed.
         try:
             staleness_res = await asyncio.to_thread(
-                self.sync_metadata_staleness, cancel_check=_cancel_requested
+                self.sync_metadata_staleness,
+                cancel_check=_cancel_requested,
+                reconciled_note_keys_out=reconciled_note_keys,
             )
             logger.info("Metadata staleness sync in full_sync complete: %s", staleness_res)
         except Exception as exc:
@@ -740,7 +819,11 @@ class LibrarySyncer:
                 break
             try:
                 result = await self._ingest_item(
-                    item.item_id, item.item_key, item.title, evaluate_edges=False
+                    item.item_id,
+                    item.item_key,
+                    item.title,
+                    evaluate_edges=False,
+                    skip_note_keys=reconciled_note_keys,
                 )
                 if result == "processed":
                     processed += 1
@@ -770,19 +853,27 @@ class LibrarySyncer:
         for note in standalone_notes:
             if cancelled:
                 break
-            try:
-                result = await self._ingest_standalone_note(note)
-                if result == "processed":
-                    processed += 1
-                else:
-                    skipped += 1
+            if note.note_key in reconciled_note_keys:
+                skipped += 1
                 consecutive_failures = 0
-            except Exception as exc:
-                logger.error(
-                    "Error ingesting standalone note %s: %s", note.note_key, exc, exc_info=True
-                )
-                errors += 1
-                consecutive_failures += 1
+            else:
+                try:
+                    # The graph-relations tail evaluates edges for every note
+                    # once, so the retry pass must skip per-note evaluation.
+                    result = await self._ingest_standalone_note(
+                        note, evaluate_edges=False
+                    )
+                    if result == "processed":
+                        processed += 1
+                    else:
+                        skipped += 1
+                    consecutive_failures = 0
+                except Exception as exc:
+                    logger.error(
+                        "Error ingesting standalone note %s: %s", note.note_key, exc, exc_info=True
+                    )
+                    errors += 1
+                    consecutive_failures += 1
             await asyncio.sleep(0)
             _report_progress("notes", getattr(note, "title", "") or "")
             if _cancel_requested():
@@ -977,6 +1068,8 @@ class LibrarySyncer:
         document_title: str,
         force: bool = False,
         evaluate_edges: bool = True,
+        *,
+        skip_note_keys: set[str] | None = None,
     ) -> str:
         """Convert and index one Zotero item along with its attached child notes."""
         attachments = self.db.get_attachments(item_id)
@@ -1247,6 +1340,8 @@ class LibrarySyncer:
         # 2. Ingest each attached child note under its own note_key
         notes_processed = False
         for n in child_notes:
+            if skip_note_keys and n.note_key in skip_note_keys:
+                continue
             try:
                 note_result = await self._ingest_note(
                     n, force=force, evaluate_edges=evaluate_edges
@@ -1301,10 +1396,16 @@ class LibrarySyncer:
         return "skipped"
 
     async def _ingest_standalone_note(
-        self, note: ZoteroNote, force: bool = False
+        self,
+        note: ZoteroNote,
+        force: bool = False,
+        *,
+        evaluate_edges: bool = True,
     ) -> str:
         """Convert and index a standalone or parent-detached Zotero note."""
-        result = await self._ingest_note(note, force=force)
+        result = await self._ingest_note(
+            note, force=force, evaluate_edges=evaluate_edges
+        )
         if result == "processed":
             gc.collect()
         return result

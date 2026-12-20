@@ -1130,10 +1130,10 @@ async def test_sibling_child_failure_isolation(tmp_path: Path, monkeypatch):
 
     original_materialize = materialize_note_bundle
 
-    def _flaky_materialize(note, syncer_arg, cache_dir_arg=None):
+    def _flaky_materialize(note, syncer_arg, cache_dir_arg=None, *, parts=None):
         if note.note_key == "BADCHILD":
             raise RuntimeError("bad sibling materialization failure")
-        return original_materialize(note, syncer_arg, cache_dir_arg)
+        return original_materialize(note, syncer_arg, cache_dir_arg, parts=parts)
 
     monkeypatch.setattr("zocrates.rag.library_syncer.materialize_note_bundle", _flaky_materialize)
     result = await syncer._ingest_item(10, "PARENT_SIB", "Parent Sibling")
@@ -1171,22 +1171,28 @@ def test_cancellation_during_initial_note_reindex_leaves_remaining_untouched(tmp
 
     def cancel_check() -> bool:
         calls["count"] += 1
-        # Two polls happen for note 10 (loop top + _sync_note_index start);
+        # Two polls happen for note 10 (loop top + index reconciliation entry);
         # the third poll stops before note 11.
         return calls["count"] > 2
 
-    res = syncer.refresh_note_bundles(cancel_check=cancel_check)
+    reconciled: set[str] = set()
+    res = syncer.refresh_note_bundles(
+        cancel_check=cancel_check, reconciled_keys_out=reconciled
+    )
     assert res["refreshed"] == 1
     assert res["indexed"] == 1
+    assert reconciled == {"CANCEL_10"}
     assert "CANCEL_10" in store.rows
     assert "CANCEL_11" not in store.rows
     assert "CANCEL_12" not in store.rows
     assert not (cache_dir / "CANCEL_11" / "document.md").exists()
     assert not (cache_dir / "CANCEL_12" / "document.md").exists()
 
-    resumed = syncer.refresh_note_bundles()
-    assert resumed["refreshed"] == 2
-    assert resumed["indexed"] == 2
+    resumed: set[str] = set()
+    resumed_res = syncer.refresh_note_bundles(reconciled_keys_out=resumed)
+    assert resumed_res["refreshed"] == 2
+    assert resumed_res["indexed"] == 2
+    assert resumed == {"CANCEL_10", "CANCEL_11", "CANCEL_12"}
     assert "CANCEL_10" in store.rows
     assert "CANCEL_11" in store.rows
     assert "CANCEL_12" in store.rows
@@ -1347,3 +1353,572 @@ def test_crlf_raw_byte_document_mismatch_rematerialized(tmp_path: Path):
     assert res["skipped"] == 0
     assert doc_path.read_bytes() == canonical_bytes
     assert index_matches_note_snapshot(expected, store.get_note_index_snapshot("CRLF_N"))
+
+
+def _install_note_compose_counters(syncer: LibrarySyncer, monkeypatch):
+    """Count live revalidations, canonical compositions, and materializations."""
+    counts = {
+        "revalidate": 0,
+        "syncer_compose": 0,
+        "doc_compose": 0,
+        "materialize": 0,
+    }
+    materialize_parts: list[object] = []
+
+    import zocrates.rag.document_processor as doc_proc
+    import zocrates.rag.library_syncer as lib_sync
+
+    original_revalidate = syncer._revalidate_live_note
+
+    def _count_revalidate(note_key):
+        counts["revalidate"] += 1
+        return original_revalidate(note_key)
+
+    monkeypatch.setattr(syncer, "_revalidate_live_note", _count_revalidate)
+
+    original_syncer_compose = lib_sync.compose_note_bundle_document
+    original_doc_compose = doc_proc.compose_note_bundle_document
+
+    def _count_syncer_compose(note, **kwargs):
+        counts["syncer_compose"] += 1
+        return original_syncer_compose(note, **kwargs)
+
+    def _count_doc_compose(note, **kwargs):
+        counts["doc_compose"] += 1
+        return original_doc_compose(note, **kwargs)
+
+    monkeypatch.setattr(
+        "zocrates.rag.library_syncer.compose_note_bundle_document",
+        _count_syncer_compose,
+    )
+    monkeypatch.setattr(
+        "zocrates.rag.document_processor.compose_note_bundle_document",
+        _count_doc_compose,
+    )
+
+    original_materialize = lib_sync.materialize_note_bundle
+
+    def _count_materialize(note, syncer_arg, cache_dir_arg=None, *, parts=None):
+        counts["materialize"] += 1
+        materialize_parts.append(parts)
+        return original_materialize(note, syncer_arg, cache_dir_arg, parts=parts)
+
+    monkeypatch.setattr(
+        "zocrates.rag.library_syncer.materialize_note_bundle", _count_materialize
+    )
+    return counts, materialize_parts
+
+
+def test_refresh_note_bundles_revalidates_and_composes_once_per_note(
+    tmp_path: Path, monkeypatch
+):
+    """Sweep revalidates and composes each note once, passing parts to materialize."""
+    from zocrates.rag.document_processor import NoteBundleParts
+
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "ONCE_N", "Once Note", "<p>Single composition phrase.</p>")
+    counts, materialize_parts = _install_note_compose_counters(syncer, monkeypatch)
+
+    first = syncer.refresh_note_bundles()
+    assert first["refreshed"] == 1
+    assert first["indexed"] == 1
+    assert counts == {
+        "revalidate": 1,
+        "syncer_compose": 1,
+        "doc_compose": 0,
+        "materialize": 1,
+    }
+    assert len(materialize_parts) == 1
+    assert isinstance(materialize_parts[0], NoteBundleParts)
+    assert "Single composition phrase." in materialize_parts[0].full_doc
+
+    second = syncer.refresh_note_bundles()
+    assert second["skipped"] == 1
+    assert second["refreshed"] == 0
+    assert second["index_skipped"] == 1
+    assert second["indexed"] == 0
+    assert counts == {
+        "revalidate": 2,
+        "syncer_compose": 2,
+        "doc_compose": 0,
+        "materialize": 1,
+    }
+    assert len(materialize_parts) == 1
+
+
+def test_sync_note_index_composes_and_materializes_once_without_internal_recompose(
+    tmp_path: Path, monkeypatch
+):
+    """Direct _sync_note_index composes/materializes once per call and preserves semantics."""
+    from zocrates.rag.document_processor import NoteBundleParts
+
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "DIRECT_N", "Direct Note", "<p>Direct body phrase.</p>")
+    note = syncer.db.get_note_by_key("DIRECT_N")
+    counts, materialize_parts = _install_note_compose_counters(syncer, monkeypatch)
+
+    assert syncer._sync_note_index(note) == "processed"
+    assert counts == {
+        "revalidate": 1,
+        "syncer_compose": 1,
+        "doc_compose": 0,
+        "materialize": 1,
+    }
+    assert isinstance(materialize_parts[0], NoteBundleParts)
+
+    assert syncer._sync_note_index(note) == "skipped"
+    assert counts == {
+        "revalidate": 2,
+        "syncer_compose": 2,
+        "doc_compose": 0,
+        "materialize": 2,
+    }
+    assert len(materialize_parts) == 2
+
+
+def _disable_graph_relations(monkeypatch):
+    def _graph_disabled(*args, **kwargs):
+        return {"enabled": False}
+
+    monkeypatch.setattr("zocrates.config.get_graph_relations_config", _graph_disabled)
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.get_graph_relations_config", _graph_disabled
+    )
+
+
+@pytest.mark.asyncio
+async def test_full_sync_reconciles_standalone_note_once_via_refresh_sweep(
+    tmp_path: Path, monkeypatch
+):
+    """full_sync reconciles standalone notes in the refresh sweep and skips a second pass."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "FULL_NOTE", "Full Sync Note", "<p>Full sync body phrase.</p>")
+
+    monkeypatch.setattr(
+        "zocrates.rag.frontmatter_refresher.sync_stale_metadata",
+        lambda **kwargs: {"total": 0, "updated": 0, "skipped": 0, "errored": 0},
+    )
+    _disable_graph_relations(monkeypatch)
+
+    refresh_results: list[dict] = []
+    refresh_reconciled: list[set[str] | None] = []
+    original_refresh = syncer.refresh_note_bundles
+
+    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+        result = original_refresh(
+            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+        )
+        refresh_results.append(result)
+        refresh_reconciled.append(
+            set(reconciled_keys_out) if reconciled_keys_out is not None else None
+        )
+        return result
+
+    monkeypatch.setattr(syncer, "refresh_note_bundles", _record_refresh)
+
+    standalone_calls: list[str] = []
+    original_standalone = syncer._ingest_standalone_note
+
+    async def _spy_standalone(note, force=False):
+        standalone_calls.append(note.note_key)
+        return await original_standalone(note, force=force)
+
+    monkeypatch.setattr(syncer, "_ingest_standalone_note", _spy_standalone)
+
+    first = await syncer.full_sync()
+    assert first["processed"] == 0
+    assert first["skipped"] == 1
+    assert first["errors"] == 0
+    assert standalone_calls == []
+    assert len(refresh_results) == 1
+    assert refresh_results[0]["refreshed"] == 1
+    assert refresh_results[0]["indexed"] == 1
+    assert refresh_reconciled[0] == {"FULL_NOTE"}
+    assert (cache_dir / "FULL_NOTE" / "document.md").exists()
+    assert [call[0] for call in store.ingest_calls] == ["FULL_NOTE"]
+
+    second = await syncer.full_sync()
+    assert second["processed"] == 0
+    assert second["skipped"] == 1
+    assert second["errors"] == 0
+    assert standalone_calls == []
+    assert len(refresh_results) == 2
+    assert refresh_results[1]["refreshed"] == 0
+    assert refresh_results[1]["skipped"] == 1
+    assert refresh_results[1]["indexed"] == 0
+    assert refresh_results[1]["index_skipped"] == 1
+    assert refresh_reconciled[1] == {"FULL_NOTE"}
+    assert len(store.ingest_calls) == 1
+
+
+def test_refresh_note_bundles_cancelled_index_entry_is_not_recorded(tmp_path: Path):
+    """Cancellation at index-reconciliation entry skips indexing and out-set recording."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "CANCEL_ENTRY_N", "Cancel Entry", "<p>Entry body.</p>")
+
+    calls = {"count": 0}
+
+    def cancel_check() -> bool:
+        calls["count"] += 1
+        # False at loop top, True at index-reconciliation entry.
+        return calls["count"] >= 2
+
+    reconciled: set[str] = set()
+    res = syncer.refresh_note_bundles(
+        cancel_check=cancel_check, reconciled_keys_out=reconciled
+    )
+    assert res["refreshed"] == 1
+    assert res["index_skipped"] == 1
+    assert res["indexed"] == 0
+    assert reconciled == set()
+    assert "CANCEL_ENTRY_N" not in store.rows
+
+
+def test_refresh_note_bundles_reconciled_out_tracks_only_successful_notes(
+    tmp_path: Path, monkeypatch
+):
+    """Out set includes processed/cleared/snapshot-match notes only, not failures/inactive."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "GOOD_N", "Good Note", "<p>Good note body.</p>")
+    _add_note(sqlite_path, 11, "EMPTY_N", "Empty Note", "<p>Initial empty body.</p>")
+    assert syncer.refresh_note_bundles()["indexed"] == 2
+    store.ingest_calls.clear()
+    _add_note(sqlite_path, 11, "EMPTY_N", "Empty Note", "<p></p>")
+    _add_note(sqlite_path, 12, "BAD_IDX_N", "Bad Index Note", "<p>Bad index body.</p>")
+    _add_note(sqlite_path, 13, "INACTIVE_N", "Inactive Note", "<p>Inactive body.</p>")
+    store.fail_ingest_for.add("BAD_IDX_N")
+
+    original_get_note = syncer.db.get_note_by_key
+
+    def _get_note(note_key):
+        if note_key == "INACTIVE_N":
+            return None
+        return original_get_note(note_key)
+
+    monkeypatch.setattr(syncer.db, "get_note_by_key", _get_note)
+
+    reconciled: set[str] = set()
+    res = syncer.refresh_note_bundles(reconciled_keys_out=reconciled)
+    assert res["indexed"] == 0
+    assert res["cleared"] == 1
+    assert res["index_errored"] == 1
+    assert reconciled == {"GOOD_N", "EMPTY_N"}
+
+
+@pytest.mark.asyncio
+async def test_full_sync_cancellation_during_note_sweep_leaves_later_notes_untouched(
+    tmp_path: Path, monkeypatch
+):
+    """full_sync cancellation during note sweep keeps only reconciled notes and later ones untouched."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "CANCEL_A", "Cancel A", "<p>First cancel body.</p>")
+    _add_note(sqlite_path, 11, "CANCEL_B", "Cancel B", "<p>Second cancel body.</p>")
+
+    monkeypatch.setattr(
+        "zocrates.rag.frontmatter_refresher.sync_stale_metadata",
+        lambda **kwargs: {"total": 0, "updated": 0, "skipped": 0, "errored": 0},
+    )
+    _disable_graph_relations(monkeypatch)
+
+    reconciled_sweeps: list[set[str] | None] = []
+    original_refresh = syncer.refresh_note_bundles
+
+    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+        result = original_refresh(
+            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+        )
+        reconciled_sweeps.append(
+            set(reconciled_keys_out) if reconciled_keys_out is not None else None
+        )
+        return result
+
+    monkeypatch.setattr(syncer, "refresh_note_bundles", _record_refresh)
+
+    polls = {"count": 0}
+
+    def cancel_check() -> bool:
+        polls["count"] += 1
+        # Two polls for CANCEL_A (loop top + index reconciliation entry);
+        # the third stops before CANCEL_B.
+        return polls["count"] > 2
+
+    summary = await syncer.full_sync(cancel_check=cancel_check)
+
+    assert summary["cancelled"] is True
+    assert summary["processed"] == 0
+    assert reconciled_sweeps == [{"CANCEL_A"}]
+    assert (cache_dir / "CANCEL_A" / "document.md").exists()
+    assert not (cache_dir / "CANCEL_B" / "document.md").exists()
+    assert "CANCEL_A" in store.rows
+    assert "CANCEL_B" not in store.rows
+
+
+@pytest.mark.asyncio
+async def test_full_sync_parent_attachment_failure_still_reconciles_child_note(
+    tmp_path: Path, monkeypatch
+):
+    """A parent attachment failure does not skip the refresh sweep's child note reconciliation."""
+    import sqlite3
+
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    storage_dir = tmp_path / "zotero" / "storage"
+    _add_parent(sqlite_path, 1, "PARENT_FAIL", "Parent Failure")
+    _add_note(
+        sqlite_path,
+        10,
+        "CHILD_OK",
+        "Child Note",
+        "<p>Initial child phrase.</p>",
+        parent_item_id=1,
+    )
+    attachment_dir = storage_dir / "ATT_FAIL"
+    attachment_dir.mkdir(parents=True, exist_ok=True)
+    (attachment_dir / "paper.pdf").write_bytes(b"%PDF-1.4 fake")
+    with sqlite3.connect(str(sqlite_path)) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO items (itemID, itemTypeID, key) VALUES (2, 2, 'ATT_FAIL')"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO itemAttachments (itemID, parentItemID, contentType, path) "
+            "VALUES (2, 1, 'application/pdf', 'storage:paper.pdf')"
+        )
+        conn.commit()
+
+    assert syncer.refresh_note_bundles()["indexed"] == 1
+    store.ingest_calls.clear()
+    _add_note(
+        sqlite_path,
+        10,
+        "CHILD_OK",
+        "Child Note",
+        "<p>Edited child phrase.</p>",
+        parent_item_id=1,
+    )
+
+    monkeypatch.setattr(
+        "zocrates.rag.frontmatter_refresher.sync_stale_metadata",
+        lambda **kwargs: {"total": 0, "updated": 0, "skipped": 0, "errored": 0},
+    )
+    _disable_graph_relations(monkeypatch)
+    store.is_ingested = lambda item_key: False
+    get_or_convert = MagicMock(
+        side_effect=RuntimeError("simulated attachment conversion failure")
+    )
+    monkeypatch.setattr(syncer.processor, "get_or_convert", get_or_convert)
+
+    summary = await syncer.full_sync()
+
+    assert summary["errors"] == 1
+    assert summary["processed"] == 0
+    assert summary["skipped"] == 0
+    assert get_or_convert.called
+    doc = (cache_dir / "CHILD_OK" / "document.md").read_text(encoding="utf-8")
+    assert "Edited child phrase." in doc
+    assert "Initial child phrase." not in doc
+    assert [call[0] for call in store.ingest_calls] == ["CHILD_OK"]
+    assert any(
+        "Edited child phrase." in chunk.text for chunk in store.ingest_calls[0][2]
+    )
+    _, _, _, _, expected = _expected_note(syncer, "CHILD_OK")
+    assert index_matches_note_snapshot(expected, store.get_note_index_snapshot("CHILD_OK"))
+
+
+@pytest.mark.asyncio
+async def test_full_sync_evaluates_standalone_note_graph_edges_once(
+    tmp_path: Path, monkeypatch
+):
+    """Refresh-first reconciliation yields exactly one standalone-note edge evaluation in full_sync."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "GRAPH_NOTE", "Graph Note", "<p>Graph body phrase.</p>")
+
+    monkeypatch.setattr(
+        "zocrates.rag.frontmatter_refresher.sync_stale_metadata",
+        lambda **kwargs: {"total": 0, "updated": 0, "skipped": 0, "errored": 0},
+    )
+    graph_config = {
+        "enabled": True,
+        "include_human_curated": False,
+        "include_shared_tags": False,
+        "sync_bundle_files": False,
+    }
+    monkeypatch.setattr(
+        "zocrates.config.get_graph_relations_config", lambda *a, **k: graph_config
+    )
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.get_graph_relations_config", lambda *a, **k: graph_config
+    )
+
+    eval_calls: list[tuple[str, tuple, dict]] = []
+
+    def _record_evaluate(item_key, syncer_arg, *args, **kwargs):
+        eval_calls.append((item_key, args, kwargs))
+        return []
+
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.evaluate_and_persist_edges", _record_evaluate
+    )
+
+    standalone_calls: list[str] = []
+    original_standalone = syncer._ingest_standalone_note
+
+    async def _spy_standalone(note, force=False):
+        standalone_calls.append(note.note_key)
+        return await original_standalone(note, force=force)
+
+    monkeypatch.setattr(syncer, "_ingest_standalone_note", _spy_standalone)
+
+    summary = await syncer.full_sync()
+
+    assert summary["errors"] == 0
+    assert standalone_calls == []
+    assert [call[0] for call in eval_calls] == ["GRAPH_NOTE"]
+
+
+@pytest.mark.asyncio
+async def test_full_sync_retries_failed_sweep_standalone_note_without_double_graph_eval(
+    tmp_path: Path, monkeypatch
+):
+    """A transient sweep index failure retries one standalone note and tail-evaluates edges once."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(
+        sqlite_path, 10, "RETRY_GRAPH_NOTE", "Retry Graph Note", "<p>Retry graph body phrase.</p>"
+    )
+
+    monkeypatch.setattr(
+        "zocrates.rag.frontmatter_refresher.sync_stale_metadata",
+        lambda **kwargs: {"total": 0, "updated": 0, "skipped": 0, "errored": 0},
+    )
+    graph_config = {
+        "enabled": True,
+        "include_human_curated": False,
+        "include_shared_tags": False,
+        "sync_bundle_files": False,
+    }
+    monkeypatch.setattr(
+        "zocrates.config.get_graph_relations_config", lambda *a, **k: graph_config
+    )
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.get_graph_relations_config", lambda *a, **k: graph_config
+    )
+
+    eval_calls: list[tuple[str, tuple, dict]] = []
+
+    def _record_evaluate(item_key, syncer_arg, *args, **kwargs):
+        eval_calls.append((item_key, args, kwargs))
+        return []
+
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.evaluate_and_persist_edges", _record_evaluate
+    )
+
+    # Inject a transient index failure during the initial refresh sweep only.
+    store.fail_ingest_for.add("RETRY_GRAPH_NOTE")
+    sweep_results: list[dict] = []
+    original_refresh = syncer.refresh_note_bundles
+
+    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+        result = original_refresh(
+            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+        )
+        sweep_results.append(
+            {
+                **result,
+                "reconciled": set(reconciled_keys_out) if reconciled_keys_out is not None else None,
+            }
+        )
+        store.fail_ingest_for.discard("RETRY_GRAPH_NOTE")
+        return result
+
+    monkeypatch.setattr(syncer, "refresh_note_bundles", _record_refresh)
+
+    standalone_calls: list[tuple[str, bool]] = []
+    original_standalone = syncer._ingest_standalone_note
+
+    async def _spy_standalone(note, force=False, *, evaluate_edges=True):
+        standalone_calls.append((note.note_key, evaluate_edges))
+        return await original_standalone(
+            note, force=force, evaluate_edges=evaluate_edges
+        )
+
+    monkeypatch.setattr(syncer, "_ingest_standalone_note", _spy_standalone)
+
+    summary = await syncer.full_sync()
+
+    assert len(sweep_results) == 1
+    assert sweep_results[0]["refreshed"] == 1
+    assert sweep_results[0]["index_errored"] == 1
+    assert sweep_results[0]["indexed"] == 0
+    assert sweep_results[0]["reconciled"] == set()
+
+    # The unreconciled note is retried exactly once with per-note edge eval disabled.
+    assert standalone_calls == [("RETRY_GRAPH_NOTE", False)]
+    # Sweep index failures are logged in staleness_res, not counted as full_sync errors.
+    assert summary["errors"] == 0
+    assert summary["processed"] == 1
+    assert summary["skipped"] == 0
+
+    # Bundle and index converge after the retry.
+    doc = (cache_dir / "RETRY_GRAPH_NOTE" / "document.md").read_text(encoding="utf-8")
+    assert "Retry graph body phrase." in doc
+    _, _, _, _, expected = _expected_note(syncer, "RETRY_GRAPH_NOTE")
+    assert index_matches_note_snapshot(
+        expected, store.get_note_index_snapshot("RETRY_GRAPH_NOTE")
+    )
+    assert [call[0] for call in store.ingest_calls] == ["RETRY_GRAPH_NOTE"]
+
+    # Graph edges evaluate once, from the comprehensive tail only.
+    assert len(eval_calls) == 1
+    assert eval_calls[0][0] == "RETRY_GRAPH_NOTE"
+    assert eval_calls[0][1] == ()
+    assert eval_calls[0][2] == {"sync_bundle_files": False, "sync_ground_truth": False}
+
+
+def test_edit_during_materialization_window_converges_next_sweep(
+    tmp_path: Path, monkeypatch
+):
+    """An edit landing during materialization converges on the next sweep without re-revalidation."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "WINDOW_N", "Window Note", "<p>Initial window phrase.</p>")
+
+    original_materialize = materialize_note_bundle
+    edited = {"done": False}
+
+    def _edit_after_materialize(note, syncer_arg, cache_dir_arg=None, *, parts=None):
+        result = original_materialize(note, syncer_arg, cache_dir_arg, parts=parts)
+        if note.note_key == "WINDOW_N" and not edited["done"]:
+            edited["done"] = True
+            _add_note(
+                sqlite_path,
+                10,
+                "WINDOW_N",
+                "Window Note",
+                "<p>Newer window phrase after revalidate.</p>",
+            )
+        return result
+
+    monkeypatch.setattr(
+        "zocrates.rag.library_syncer.materialize_note_bundle", _edit_after_materialize
+    )
+
+    first = syncer.refresh_note_bundles()
+    assert first["refreshed"] == 1
+    assert first["indexed"] == 1
+    first_doc = (cache_dir / "WINDOW_N" / "document.md").read_text(encoding="utf-8")
+    assert "Initial window phrase." in first_doc
+    assert "Newer window phrase" not in first_doc
+    assert any(
+        "Initial window phrase." in chunk.text for chunk in store.ingest_calls[0][2]
+    )
+
+    second = syncer.refresh_note_bundles()
+    assert second["refreshed"] == 1
+    assert second["indexed"] == 1
+    second_doc = (cache_dir / "WINDOW_N" / "document.md").read_text(encoding="utf-8")
+    assert "Newer window phrase after revalidate." in second_doc
+    assert "Initial window phrase." not in second_doc
+    assert any(
+        "Newer window phrase after revalidate." in chunk.text
+        for chunk in store.ingest_calls[1][2]
+    )
+    _, _, _, _, expected = _expected_note(syncer, "WINDOW_N")
+    assert index_matches_note_snapshot(expected, store.get_note_index_snapshot("WINDOW_N"))

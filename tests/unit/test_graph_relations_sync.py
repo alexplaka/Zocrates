@@ -341,12 +341,13 @@ def test_zotero_db_flat_fallback_without_parent_column(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def _canonical_materialize(note, syncer, cache_dir=None):
+def _canonical_materialize(note, syncer, cache_dir=None, *, parts=None):
     """Write canonical note bundle bytes for mocked materialize_note_bundle."""
     base = cache_dir if cache_dir is not None else syncer.processor._cache_dir
     note_dir = base / note.note_key
     note_dir.mkdir(parents=True, exist_ok=True)
-    parts = compose_note_bundle_document(note)
+    if parts is None:
+        parts = compose_note_bundle_document(note)
     (note_dir / "document.md").write_bytes(parts.full_doc.encode("utf-8"))
     return note_dir, note.note_key
 
