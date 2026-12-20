@@ -990,24 +990,6 @@ class DocumentProcessor:
             "abstract_source": row["abstract_source"] if "abstract_source" in row.keys() else None,
         }
 
-    def get_note_metadata_map(self) -> dict[str, dict]:
-        """Return ``{item_key: metadata}`` for every cached note bundle in one query."""
-        with _open_meta_db(self._cache_dir) as conn:
-            rows = conn.execute(
-                "SELECT item_key, title, source_hash, parent_item_key "
-                "FROM conversion_meta WHERE content_type = 'text/note'"
-            ).fetchall()
-        return {
-            row["item_key"]: {
-                "item_key": row["item_key"],
-                "title": row["title"],
-                "source_hash": row["source_hash"],
-                "parent_item_key": row["parent_item_key"],
-            }
-            for row in rows
-            if row["item_key"]
-        }
-
     def record_failure(
         self, item_key: str, converter_id: str, error_message: str, source_hash: str
     ) -> None:
