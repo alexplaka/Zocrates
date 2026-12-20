@@ -1823,7 +1823,7 @@ def compose_note_bundle_document(note: Any, *, markdown: str | None = None) -> N
 
     fm_lines = [
         "---",
-        f'title: "{title}"',
+        f"title: {json.dumps(title, ensure_ascii=False)}",
         f'item_key: "{note.note_key}"',
         f'parent_item_key: "{parent_item_key}"',
         "type: note",

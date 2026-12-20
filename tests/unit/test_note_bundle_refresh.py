@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from zocrates.rag.chunker import chunk_note_bundle_document
 from zocrates.rag.document_processor import (
@@ -319,6 +320,28 @@ async def test_ingest_note_materialization_failure_aborts_preserving_old_rows(
     assert store.rows[note.note_key] == sentinel
     assert store.ingest_calls == []
     assert store.delete_calls == []
+
+
+def test_compose_note_bundle_escapes_yaml_title():
+    """Quotes, backslashes, newlines, and control characters round-trip via YAML."""
+    title = 'Quoted "title" \\ path:\nsecond line\t\x01 end'
+    note = ZoteroNote(
+        note_id=306,
+        note_key="ESCAPE_NOTE",
+        parent_item_id=None,
+        parent_item_key=None,
+        title=title,
+        note_html="<p>Escaped title body.</p>",
+    )
+    parts = compose_note_bundle_document(note)
+    assert parts.title == title
+    assert 'title: "Quoted \\"title\\"' in parts.full_doc
+    fm_block = parts.full_doc.split("---\n", 2)[1]
+    parsed = yaml.safe_load(fm_block)
+    assert parsed["title"] == title
+    assert parsed["item_key"] == "ESCAPE_NOTE"
+    assert parsed["parent_item_key"] == ""
+    assert parsed["source"]["path"] == "zotero://note/ESCAPE_NOTE"
 
 
 @pytest.mark.asyncio
