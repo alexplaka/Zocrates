@@ -469,10 +469,14 @@ async def test_full_sync_initial_sweep_cancellation_stops_before_item_loop(tmp_p
     syncer._ingest_standalone_note = AsyncMock(return_value="processed")
     seen_staleness_cancel: list[object] = []
     seen_reconciled_out: list[object] = []
+    seen_changed_out: list[object] = []
 
-    def _staleness(cancel_check=None, *, reconciled_note_keys_out=None):
+    def _staleness(
+        cancel_check=None, *, reconciled_note_keys_out=None, changed_keys_out=None
+    ):
         seen_staleness_cancel.append(cancel_check)
         seen_reconciled_out.append(reconciled_note_keys_out)
+        seen_changed_out.append(changed_keys_out)
         return {"updated": 0}
 
     syncer.sync_metadata_staleness = MagicMock(side_effect=_staleness)
@@ -487,6 +491,7 @@ async def test_full_sync_initial_sweep_cancellation_stops_before_item_loop(tmp_p
 
     assert callable(seen_staleness_cancel[0])
     assert isinstance(seen_reconciled_out[0], set)
+    assert isinstance(seen_changed_out[0], set)
     assert summary["cancelled"] is True
     assert summary["processed"] == 0
     syncer._ingest_item.assert_not_called()
