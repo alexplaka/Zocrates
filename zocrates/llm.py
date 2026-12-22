@@ -37,6 +37,13 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 86400  # 24 hours default expiration
 
+# Free OpenRouter models share free-tier quotas and can be degraded or rate-limited.
+# When an agent's OpenRouter model is a `:free` variant, pass this model in
+# OpenRouter's `models` fallback array so failing requests fail over to another
+# free model instead of erroring out the turn. Update this slug when the free
+# catalog changes (keep it a bare `:free` OpenRouter slug to guarantee zero cost).
+OPENROUTER_FREE_FALLBACK_MODEL = "z-ai/glm-5.3:free"
+
 _OPENROUTER_LLM_CACHE: dict = {"timestamp": 0, "data": []}
 _OPENROUTER_EMBED_CACHE: dict = {"timestamp": 0, "data": []}
 _OPENROUTER_DECISION_CACHE: dict = {"timestamp": 0.0, "data": []}
@@ -248,6 +255,11 @@ def build_agent_llm(
             # "HTTP-Referer": "https://github.com/alexplaka/Zocrates",
             "X-OpenRouter-Title": "Zocrates",
         }
+        if model_name.endswith(":free"):
+            fallback_slug = OPENROUTER_FREE_FALLBACK_MODEL.removeprefix("openrouter/")
+            primary_slug = model_name.removeprefix("openrouter/")
+            if fallback_slug and fallback_slug != primary_slug:
+                kwargs["models"] = [fallback_slug]
 
     # 2. Local Ollama
     elif provider == "ollama":

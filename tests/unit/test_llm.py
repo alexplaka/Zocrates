@@ -304,6 +304,41 @@ def test_embedding_connection_helper(tmp_path):
         assert res_cloud["dimension"] == 1024
 
 
+def test_build_agent_llm_free_model_fallback():
+    from zocrates.llm import OPENROUTER_FREE_FALLBACK_MODEL, build_agent_llm
+
+    free_llm = build_agent_llm(
+        {},
+        global_cfg={
+            "llm_provider": "openrouter_llm",
+            "llm_model": "nvidia/nemotron-3.5-lightning:free",
+        },
+    )
+    assert getattr(free_llm, "_additional_args", {}).get("models") == [
+        OPENROUTER_FREE_FALLBACK_MODEL
+    ]
+
+    synth_llm = build_agent_llm(
+        {"model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"},
+        global_cfg={
+            "llm_provider": "openrouter_llm",
+            "llm_model": "nvidia/nemotron-3.5-lightning:free",
+        },
+    )
+    assert getattr(synth_llm, "_additional_args", {}).get("models") == [
+        OPENROUTER_FREE_FALLBACK_MODEL
+    ]
+
+    paid_llm = build_agent_llm(
+        {},
+        global_cfg={
+            "llm_provider": "openrouter_llm",
+            "llm_model": "openrouter/google/gemini-3.8-flash",
+        },
+    )
+    assert "models" not in getattr(paid_llm, "_additional_args", {})
+
+
 def test_build_agent_llm_precedence(tmp_path):
     from zocrates.llm import build_agent_llm
 
