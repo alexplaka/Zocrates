@@ -154,7 +154,7 @@ async function runTests() {
     const free = sidebar.mapPresetToWizardFields("free");
     assert.strictEqual(free.model, "nvidia/nemotron-3.5-lightning:free");
     assert.strictEqual(free.synthesisModel, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
-    assert.strictEqual(free.cloudEmbeddingModel, "openrouter/nvidia/nemotron-3-embed-1b:free");
+    assert.strictEqual(free.cloudEmbeddingModel, "openrouter/nvidia/nemotron-3.5-embed-1b:free");
     assert.strictEqual(free.vlmBackupModel, "openrouter/nvidia/nemotron-3.5-super-vl:free");
     assert.strictEqual(free.vlmMaxImagesPerDoc, 3);
     assert.strictEqual(free.warning, true, "Free tier must surface the experimental warning");
@@ -250,7 +250,7 @@ async function runTests() {
     const p = sidebar.buildOnboardingFinishPayloads({ preset: "free" });
     assert.strictEqual(
       p.llmConfig.reranker_model,
-      "nvidia/llama-nemotron-rerank-vl-1b-v2:free",
+      "nvidia/nemotron-3.5-rerank-8b:free",
       "Free tier must persist the free reranker — the paid default must not leak through"
     );
     assert.strictEqual(p.llmConfig.citation_verification_enabled, false);

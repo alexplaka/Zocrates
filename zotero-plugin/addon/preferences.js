@@ -1768,7 +1768,7 @@ function initZocratesPreferences() {
     if (!embeddingModelSelect || !rawEmbeddingModels) return;
     if (modeSelect && modeSelect.value !== "cloud") return;
 
-    const currentSel = activeModelToSelect || embeddingModelSelect.value || "openrouter/nvidia/nemotron-3-embed-1b:free";
+    const currentSel = activeModelToSelect || embeddingModelSelect.value || "openrouter/nvidia/nemotron-3.5-embed-1b:free";
     embeddingModelSelect.innerHTML = "";
 
     rawEmbeddingModels.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
@@ -2634,7 +2634,7 @@ function initZocratesPreferences() {
     const embeddingProv = modeSelect ? modeSelect.value : "local";
     let embeddingModel = "jinaai/jina-embeddings-v5-text-nano";
     if (embeddingProv === "cloud") {
-      embeddingModel = (embeddingModelSelect ? embeddingModelSelect.value : "") || "openrouter/nvidia/nemotron-3-embed-1b:free";
+      embeddingModel = (embeddingModelSelect ? embeddingModelSelect.value : "") || "openrouter/nvidia/nemotron-3.5-embed-1b:free";
     }
 
     const payload = {
@@ -2781,7 +2781,7 @@ function initZocratesPreferences() {
     const embeddingProv = modeSelect ? modeSelect.value : "local";
     let embeddingModel = "jinaai/jina-embeddings-v5-text-nano";
     if (embeddingProv === "cloud") {
-      embeddingModel = (embeddingModelSelect ? embeddingModelSelect.value : "") || "openrouter/nvidia/nemotron-3-embed-1b:free";
+      embeddingModel = (embeddingModelSelect ? embeddingModelSelect.value : "") || "openrouter/nvidia/nemotron-3.5-embed-1b:free";
     }
     const openrouterKey = openRouterApiKeyInput ? openRouterApiKeyInput.value.trim() : null;
 

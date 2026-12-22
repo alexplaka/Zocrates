@@ -1971,19 +1971,19 @@ class TestLLMEndpoints:
              patch("zocrates.agents.app.set_agent_models"):
             res = client.post(
                 "/config",
-                json={"reranker_model": "nvidia/llama-nemotron-rerank-vl-1b-v2:free"},
+                json={"reranker_model": "nvidia/nemotron-3.5-rerank-8b:free"},
             )
             assert res.status_code == 200
             data = res.json()
             assert data["status"] == "success"
-            assert data["config"]["reranker_model"] == "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
+            assert data["config"]["reranker_model"] == "nvidia/nemotron-3.5-rerank-8b:free"
             # Persisted to disk
             import json as _json
             cfg_file = tmp_path / "zocrates-data" / "zocrates_config.json"
             if not cfg_file.exists():
                 cfg_file = tmp_path / "zocrates_config.json"
             disk = _json.loads(cfg_file.read_text())
-            assert disk["reranker_model"] == "nvidia/llama-nemotron-rerank-vl-1b-v2:free"
+            assert disk["reranker_model"] == "nvidia/nemotron-3.5-rerank-8b:free"
 
     def test_get_openrouter_models_endpoint(self, client) -> None:
         res = client.get("/llm/openrouter_models")

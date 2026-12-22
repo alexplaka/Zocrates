@@ -151,7 +151,7 @@ def test_openrouter_model_fetching(tmp_path):
     mock_embed_response.json.return_value = {
         "data": [
             {
-                "id": "nvidia/nemotron-3-embed-1b:free",
+                "id": "nvidia/nemotron-3.5-embed-1b:free",
                 "name": "NVIDIA: Nemotron 3 Embed 1B (free)",
                 "context_length": 32768,
                 "architecture": {"input_modalities": ["text"], "output_modalities": ["embeddings"]},
@@ -211,7 +211,7 @@ def test_openrouter_embedder_factory(tmp_path, monkeypatch):
     monkeypatch.setattr(_sm_mod, "get_syncer", _no_syncer)
     embedder = get_embedder("cloud")
     assert isinstance(embedder, OpenRouterEmbedder)
-    assert embedder.dimension == 1024  # Default fallback dimension
+    assert embedder.dimension == 2048  # Default model resolves via KNOWN_EMBEDDING_DIMENSIONS
 
 
 def test_llm_connection_helper(tmp_path):
@@ -297,7 +297,7 @@ def test_embedding_connection_helper(tmp_path):
                                                                               return_value=MagicMock(data=[
                                                                                   {"embedding": [0.1] * 1024}])):
         res_cloud = asyncio.run(
-            test_embedding_connection(provider="cloud", model="nvidia/nemotron-3-embed-1b:free",
+            test_embedding_connection(provider="cloud", model="nvidia/nemotron-3.5-embed-1b:free",
                                       openrouter_api_key="dummy_key", zotero_data_dir=tmp_path))
         assert res_cloud["status"] == "ok"
         assert res_cloud["ok"] is True

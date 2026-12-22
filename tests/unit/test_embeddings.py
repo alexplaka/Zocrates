@@ -93,7 +93,7 @@ def test_openrouter_embedder_mock():
         mock_response.data = [mock_item]
         mock_litellm_embedding.return_value = mock_response
 
-        embedder = OpenRouterEmbedder(model_name="openrouter/nvidia/nemotron-3-embed-1b:free")
+        embedder = OpenRouterEmbedder(model_name="openrouter/nvidia/nemotron-3.5-embed-1b:free")
         res = embedder(["test"])
 
         mock_litellm_embedding.assert_called_once()
@@ -107,7 +107,7 @@ def test_openrouter_embeddings_retry_backoff_on_rate_limit():
 
     rate_limit_err = litellm.RateLimitError(
         message="Rate limit exceeded: 429 Too Many Requests",
-        model="openrouter/nvidia/nemotron-3-embed-1b:free",
+        model="openrouter/nvidia/nemotron-3.5-embed-1b:free",
         llm_provider="openrouter",
     )
     mock_item = {"embedding": [0.4, 0.5, 0.6]}
@@ -120,7 +120,7 @@ def test_openrouter_embeddings_retry_backoff_on_rate_limit():
         patch("time.sleep") as mock_sleep,
         patch("litellm.embedding", side_effect=[rate_limit_err, mock_success_response]) as mock_embedding,
     ):
-        embedder = OpenRouterEmbeddings(model_name="openrouter/nvidia/nemotron-3-embed-1b:free")
+        embedder = OpenRouterEmbeddings(model_name="openrouter/nvidia/nemotron-3.5-embed-1b:free")
         res = embedder(["sample text"])
 
         assert mock_embedding.call_count == 2
@@ -135,7 +135,7 @@ def test_openrouter_embeddings_retry_exhausted_raises():
 
     rate_limit_err = litellm.RateLimitError(
         message="Rate limit exceeded: 429 Too Many Requests",
-        model="openrouter/nvidia/nemotron-3-embed-1b:free",
+        model="openrouter/nvidia/nemotron-3.5-embed-1b:free",
         llm_provider="openrouter",
     )
 
@@ -145,7 +145,7 @@ def test_openrouter_embeddings_retry_exhausted_raises():
         patch("time.sleep") as mock_sleep,
         patch("litellm.embedding", side_effect=rate_limit_err) as mock_embedding,
     ):
-        embedder = OpenRouterEmbeddings(model_name="openrouter/nvidia/nemotron-3-embed-1b:free")
+        embedder = OpenRouterEmbeddings(model_name="openrouter/nvidia/nemotron-3.5-embed-1b:free")
         with pytest.raises(litellm.RateLimitError):
             embedder(["sample text"])
 

@@ -483,18 +483,18 @@ def test_update_embedding_model_resolves_dimension_from_registry(
 
     with patch("zocrates.rag.embeddings.OpenRouterEmbedder") as mock_cloud:
         mock_embedder_instance = MagicMock()
-        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3-embed-1b:free"
-        mock_embedder_instance.dimension = 1024
+        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
+        mock_embedder_instance.dimension = 2048
         mock_cloud.return_value = mock_embedder_instance
 
         response = client.post(
             "/rag/model",
-            json={"mode": "cloud", "model_name": "openrouter/nvidia/nemotron-3-embed-1b:free"},
+            json={"mode": "cloud", "model_name": "openrouter/nvidia/nemotron-3.5-embed-1b:free"},
         )
 
         assert response.status_code == 200
         saved = mock_save.call_args[0][0]
-        assert saved["embedding_dimension"] == 1024
+        assert saved["embedding_dimension"] == 2048
 
 
 @patch("zocrates.config.save_zocrates_config")
@@ -511,7 +511,7 @@ def test_update_embedding_model_explicit_dimension_wins_over_registry(
 
     with patch("zocrates.rag.embeddings.OpenRouterEmbedder") as mock_cloud:
         mock_embedder_instance = MagicMock()
-        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3-embed-1b:free"
+        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
         mock_embedder_instance.dimension = 2048
         mock_cloud.return_value = mock_embedder_instance
 
@@ -519,7 +519,7 @@ def test_update_embedding_model_explicit_dimension_wins_over_registry(
             "/rag/model",
             json={
                 "mode": "cloud",
-                "model_name": "openrouter/nvidia/nemotron-3-embed-1b:free",
+                "model_name": "openrouter/nvidia/nemotron-3.5-embed-1b:free",
                 "dimension": 2048,
             },
         )

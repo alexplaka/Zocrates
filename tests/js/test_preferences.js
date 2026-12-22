@@ -1795,7 +1795,7 @@ async function runTests() {
             llm_provider: "openrouter_llm",
             llm_model: "openrouter/nvidia/nemotron-3.5-lightning:free",
             embedding_provider: "cloud",
-            embedding_model: "openrouter/nvidia/nemotron-3-embed-1b:free",
+            embedding_model: "openrouter/nvidia/nemotron-3.5-embed-1b:free",
             citation_verification_enabled: true,
             citation_verification_provider: "openrouter",
             citation_verification_model: "typesafe/jev-1.14",
@@ -1820,7 +1820,7 @@ async function runTests() {
 
     assert.strictEqual(
       embeddingModelSelect.value,
-      "openrouter/nvidia/nemotron-3-embed-1b:free",
+      "openrouter/nvidia/nemotron-3.5-embed-1b:free",
       "Embedding select must reflect the configured model without a catalog"
     );
     assert.strictEqual(embeddingApplyBtn.disabled, true, "Embedding Apply must be disabled when nothing changed");
@@ -1895,7 +1895,7 @@ async function runTests() {
     embeddingModelSelect.innerHTML = "";
 
     const fallbackLlm = "openrouter/nvidia/nemotron-3.5-lightning:free";
-    const fallbackEmbedding = "openrouter/nvidia/nemotron-3-embed-1b:free";
+    const fallbackEmbedding = "openrouter/nvidia/nemotron-3.5-embed-1b:free";
 
     let catalogAvailable = false;
     fetchHandler = async (url) => {
@@ -2299,7 +2299,7 @@ async function runTests() {
             status: "success",
             models: [
               { id: "amazon/titan-embed-text-v1", name: "Amazon: Titan Embeddings G1 - Text" },
-              { id: "openrouter/nvidia/nemotron-3-embed-1b:free", name: "NVIDIA: Nemotron 3 Embed" },
+              { id: "openrouter/nvidia/nemotron-3.5-embed-1b:free", name: "NVIDIA: Nemotron 3.5 Embed" },
             ],
           }),
         };
@@ -2327,7 +2327,7 @@ async function runTests() {
     assert.ok(notice.textContent.includes("embeddings"), "Notice must describe the affected capability");
 
     // Selecting a real catalog entry clears the notice.
-    embeddingModelSelect.value = "openrouter/nvidia/nemotron-3-embed-1b:free";
+    embeddingModelSelect.value = "openrouter/nvidia/nemotron-3.5-embed-1b:free";
     api.updateCatalogMissingNotices();
     assert.strictEqual(notice.style.display, "none", "Choosing a catalog model must hide the notice");
 
@@ -2766,7 +2766,7 @@ async function runTests() {
 
     // Simulate a cloud selection in progress (any non-placeholder cloud model).
     modeSelect.value = "cloud";
-    const cloudModel = "openrouter/nvidia/nemotron-3-embed-1b:free";
+    const cloudModel = "openrouter/nvidia/nemotron-3.5-embed-1b:free";
     embeddingModelSelect.value = cloudModel;
 
     // Cloud -> local: the select is clobbered with the local placeholder, and
