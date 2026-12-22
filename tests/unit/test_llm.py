@@ -266,6 +266,14 @@ def test_format_llm_exception():
     msg_auth = format_llm_exception(auth_err, provider="openrouter_llm")
     assert "Authentication failed (401)" in msg_auth
 
+    # 5. Upstream degraded provider error
+    degraded_err = Exception(
+        'litellm.BadRequestError: OpenrouterException - {"error":{"message":'
+        '"HTTP 400: Function id \'abc-123\': DEGRADED function cannot be invoked","code":400}}'
+    )
+    msg_degraded = format_llm_exception(degraded_err, provider="openrouter_llm")
+    assert "upstream provider for this model is currently degraded" in msg_degraded
+
 
 def test_embedding_connection_helper(tmp_path):
     from zocrates.llm import test_embedding_connection

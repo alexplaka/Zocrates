@@ -107,6 +107,12 @@ def format_llm_exception(
     ):
         return "Authentication failed (401). Please check your API key in Zocrates settings."
 
+    if "degraded function" in err_str.lower():
+        return (
+            "OpenRouter reports the upstream provider for this model is currently degraded "
+            "and cannot be invoked. Try a different model or retry later."
+        )
+
     return err_str
 
 
