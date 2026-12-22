@@ -512,8 +512,8 @@ async def get_openrouter_models(
         model_name = m.get("name", model_id)
         context_len = m.get("context_length", 0)
         arch = m.get("architecture", {}) or {}
-        input_mods = m.get("input_modalities") or arch.get("input_modalities") or []
-        output_mods = m.get("output_modalities") or arch.get("output_modalities") or []
+        input_mods = arch.get("input_modalities") or m.get("input_modalities") or []
+        output_mods = arch.get("output_modalities") or m.get("output_modalities") or []
         pricing = m.get("pricing", {}) or {}
 
         if not input_mods or not output_mods:
