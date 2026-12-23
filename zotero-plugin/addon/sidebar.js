@@ -2934,8 +2934,8 @@ const ONBOARDING_PRESETS = {
     description: "Best research quality, zero data retention on conversion; uses paid OpenRouter models.",
     fields: {
       provider: "openrouter_llm",
-      model: "openrouter/~deepseek/deepseek-flash-latest",
-      synthesisModel: "openrouter/google/gemini-3.8-flash",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
+      synthesisModel: "openrouter/~google/gemini-neon-latest",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/mongodb/voyage-4",
       vlmChoice: "openrouter",
@@ -2947,9 +2947,9 @@ const ONBOARDING_PRESETS = {
       override_agent_models: {
         coordinator: { model: null, thinking_level: "medium" },
         library_search: { model: null, thinking_level: "low" },
-        library_synthesizer: { model: "openrouter/google/gemini-3.8-flash", thinking_level: "high" },
+        library_synthesizer: { model: "openrouter/~google/gemini-neon-latest", thinking_level: "high" },
         online_search: { model: null, thinking_level: "low" },
-        online_synthesizer: { model: "openrouter/google/gemini-3.8-flash", thinking_level: "high" },
+        online_synthesizer: { model: "openrouter/~google/gemini-neon-latest", thinking_level: "high" },
       },
       reranker_model: "qwen/qwen3-reranker-8b",
       citation_verification_provider: "openrouter",
@@ -3256,7 +3256,7 @@ function renderOnboardingWizardCard() {
           if (w.activePresetKey === "free") {
             w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "openrouter/free";
           } else {
-            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~deepseek/deepseek-flash-latest";
+            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~anthropic/claude-sonnet-latest";
           }
         }
       }
@@ -3264,7 +3264,7 @@ function renderOnboardingWizardCard() {
         const sVal = w.synthesisModelInput.value.trim();
         if (!sVal && w.activePresetKey !== "free") {
           if (w.activePresetKey === "recommended" || !w.activePresetKey) {
-            w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
+            w.synthesisModelInput.value = "openrouter/~google/gemini-neon-latest";
           }
         }
       }
@@ -3279,24 +3279,29 @@ function renderOnboardingWizardCard() {
     "Model slug sent to the provider (OpenRouter presets use openrouter-prefixed slugs; local providers take their own model names).");
   const modelInput = el(modelField, "input", "onboarding-input");
   modelInput.type = "text";
-  modelInput.placeholder = "openrouter/~deepseek/deepseek-flash-latest";
+  modelInput.placeholder = "openrouter/~anthropic/claude-sonnet-latest";
   w.modelInput = modelInput;
 
   const synthField = labeledField(aiSection, "Synthesis model (optional)");
   const synthHelper = el(synthField, "div", "onboarding-helper");
   synthHelper.appendChild(document.createTextNode(
-    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. If left blank, inherits the main model. Check the "
+    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. The recommended model was selected for its very low hallucination rate. If left blank, inherits the main model. Check the "
   ));
   const gpqaLink = el(synthHelper, "a", "onboarding-link", "OpenRouter GPQA Diamond");
   gpqaLink.href = "https://openrouter.ai/benchmarks/gpqa-diamond";
   gpqaLink.target = "_blank";
   gpqaLink.setAttribute("target", "_blank");
+  synthHelper.appendChild(document.createTextNode(" and "));
+  const omniscienceLink = el(synthHelper, "a", "onboarding-link", "Artificial Analysis Omniscience");
+  omniscienceLink.href = "https://artificialanalysis.ai/evaluations/omniscience";
+  omniscienceLink.target = "_blank";
+  omniscienceLink.setAttribute("target", "_blank");
   synthHelper.appendChild(document.createTextNode(
     " benchmark for top-ranking knowledge-based reasoning models."
   ));
   const synthInput = el(synthField, "input", "onboarding-input");
   synthInput.type = "text";
-  synthInput.placeholder = "openrouter/google/gemini-3.8-flash";
+  synthInput.placeholder = "openrouter/~google/gemini-neon-latest";
   w.synthesisModelInput = synthInput;
 
   const baseUrlRow = labeledField(aiSection, "Base URL (optional)",
@@ -3529,20 +3534,20 @@ function syncOnboardingAiEngineUi(w) {
       if (w.activePresetKey === "free") {
         w.modelInput.placeholder = "openrouter/free";
       } else {
-        w.modelInput.placeholder = "openrouter/~deepseek/deepseek-flash-latest";
+        w.modelInput.placeholder = "openrouter/~anthropic/claude-sonnet-latest";
       }
     }
     if (w.synthesisModelInput) {
       const synthVal = typeof w.synthesisModelInput.value === "string" ? w.synthesisModelInput.value.trim() : "";
       if (!synthVal && w.activePresetKey !== "free") {
         if (w.activePresetKey === "recommended" || !w.activePresetKey) {
-          w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
+          w.synthesisModelInput.value = "openrouter/~google/gemini-neon-latest";
         }
       }
       if (w.activePresetKey === "free") {
         w.synthesisModelInput.placeholder = "Leave blank to inherit main model";
       } else {
-        w.synthesisModelInput.placeholder = "openrouter/google/gemini-3.8-flash";
+        w.synthesisModelInput.placeholder = "openrouter/~google/gemini-neon-latest";
       }
     }
   }

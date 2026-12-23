@@ -141,8 +141,8 @@ async function runTests() {
   // =========================================================================
   test("presets: mapPresetToWizardFields matches the tier JSON for all three tiers", () => {
     const rec = sidebar.mapPresetToWizardFields("recommended");
-    assert.strictEqual(rec.model, "openrouter/~deepseek/deepseek-flash-latest");
-    assert.strictEqual(rec.synthesisModel, "openrouter/google/gemini-3.8-flash");
+    assert.strictEqual(rec.model, "openrouter/~anthropic/claude-sonnet-latest");
+    assert.strictEqual(rec.synthesisModel, "openrouter/~google/gemini-neon-latest");
     assert.strictEqual(rec.embedMode, "cloud");
     assert.strictEqual(rec.cloudEmbeddingModel, "openrouter/mongodb/voyage-4");
     assert.strictEqual(rec.vlmModel, "openrouter/~deepseek/deepseek-flash-latest");
@@ -177,7 +177,7 @@ async function runTests() {
     const custom = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~deepseek/deepseek-flash-latest",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
       synthesisModel: "openrouter/anthropic/claude-3.5-sonnet",
     });
     assert.strictEqual(
@@ -193,7 +193,7 @@ async function runTests() {
     const empty = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~deepseek/deepseek-flash-latest",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
       synthesisModel: "",
     });
     assert.strictEqual(empty.llmConfig.override_agent_models.library_synthesizer.model, null);
@@ -203,7 +203,7 @@ async function runTests() {
     const whitespace = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~deepseek/deepseek-flash-latest",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
       synthesisModel: "   ",
     });
     assert.strictEqual(whitespace.llmConfig.override_agent_models.library_synthesizer.model, null);
@@ -212,7 +212,7 @@ async function runTests() {
     // Deep copy: mutations must not leak back to ONBOARDING_PRESETS
     assert.strictEqual(
       sidebar.ONBOARDING_PRESETS.recommended.llmConfig.override_agent_models.library_synthesizer.model,
-      "openrouter/google/gemini-3.8-flash"
+      "openrouter/~google/gemini-neon-latest"
     );
   });
 
@@ -220,7 +220,7 @@ async function runTests() {
     const p = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~deepseek/deepseek-flash-latest",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
       openrouterKey: "sk-test",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/mongodb/voyage-4",
@@ -232,7 +232,7 @@ async function runTests() {
     });
     assert.strictEqual(p.llmConfig.reranker_model, "qwen/qwen3-reranker-8b");
     assert.strictEqual(p.llmConfig.citation_verification_model, "~typesafe/jev-latest");
-    assert.strictEqual(p.llmConfig.override_agent_models.library_synthesizer.model, "openrouter/google/gemini-3.8-flash");
+    assert.strictEqual(p.llmConfig.override_agent_models.library_synthesizer.model, "openrouter/~google/gemini-neon-latest");
     assert.strictEqual(p.llmConfig.override_agent_models.coordinator.model, null);
     assert.strictEqual(p.llmConfig.openrouter_api_key, "sk-test");
     assert.strictEqual(p.llmConfig.user_research_profile, "compbio researcher");
@@ -1361,7 +1361,7 @@ async function runTests() {
 
       recBtn.dispatchEvent("click");
       assert.strictEqual(w.activePresetKey, "recommended");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~anthropic/claude-sonnet-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
 
       w.providerSelect.value = "vllm";
@@ -1488,19 +1488,25 @@ async function runTests() {
       assert.strictEqual(synthLabel.textContent, "Synthesis model (optional)");
       const synthHelper = synthField.querySelector("div.onboarding-helper");
       assert.ok(synthHelper.textContent.includes("top-ranking knowledge-based reasoning models"));
+      assert.ok(synthHelper.textContent.includes("very low hallucination rate"));
       const gpqaLink = synthHelper.querySelector("a.onboarding-link");
       assert.ok(gpqaLink, "GPQA Diamond link must exist");
       assert.strictEqual(gpqaLink.href, "https://openrouter.ai/benchmarks/gpqa-diamond");
       assert.strictEqual(gpqaLink.getAttribute("target"), "_blank");
+      const omniscienceLink = Array.from(synthHelper.querySelectorAll("a.onboarding-link"))
+        .find((a) => a.textContent.includes("Omniscience"));
+      assert.ok(omniscienceLink, "Artificial Analysis Omniscience link must exist");
+      assert.strictEqual(omniscienceLink.href, "https://artificialanalysis.ai/evaluations/omniscience");
+      assert.strictEqual(omniscienceLink.getAttribute("target"), "_blank");
 
       // 1. Recommended preset is pre-selected by default
       assert.strictEqual(w.activePresetKey, "recommended");
       assert.strictEqual(w.providerSelect.value, "openrouter_llm");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~anthropic/claude-sonnet-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
-      assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash");
-      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
+      assert.strictEqual(w.modelInput.value, "openrouter/~anthropic/claude-sonnet-latest");
+      assert.strictEqual(w.synthesisModelInput.value, "openrouter/~google/gemini-neon-latest");
+      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/~google/gemini-neon-latest");
 
       // 2. Select offline preset
       sidebar.applyOnboardingPreset("offline");
@@ -1521,11 +1527,11 @@ async function runTests() {
       sidebar.applyOnboardingPreset("recommended");
       assert.strictEqual(w.activePresetKey, "recommended");
       assert.strictEqual(w.providerSelect.value, "openrouter_llm");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~anthropic/claude-sonnet-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
-      assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash");
-      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
+      assert.strictEqual(w.modelInput.value, "openrouter/~anthropic/claude-sonnet-latest");
+      assert.strictEqual(w.synthesisModelInput.value, "openrouter/~google/gemini-neon-latest");
+      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/~google/gemini-neon-latest");
 
       // 4. Change providerSelect to "vllm" (switching from openrouter_llm to local clears default slug)
       w.providerSelect.value = "vllm";
@@ -1555,11 +1561,11 @@ async function runTests() {
       // 6. Switching back to openrouter_llm when modelInput is empty restores recommended model
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~anthropic/claude-sonnet-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
-      assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash", "recommended default restored when empty on switch to openrouter");
-      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
+      assert.strictEqual(w.modelInput.value, "openrouter/~anthropic/claude-sonnet-latest");
+      assert.strictEqual(w.synthesisModelInput.value, "openrouter/~google/gemini-neon-latest", "recommended default restored when empty on switch to openrouter");
+      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/~google/gemini-neon-latest");
 
       // 7. Switching to local, typing "gemma4:12b", then switching back restores recommended slug
       w.providerSelect.value = "ollama";
@@ -1567,7 +1573,7 @@ async function runTests() {
       w.modelInput.value = "gemma4:12b";
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
-      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
+      assert.strictEqual(w.modelInput.value, "openrouter/~anthropic/claude-sonnet-latest");
 
       // 8. Free preset card click updates placeholder to openrouter/free router and pre-fills free synthesis model
       const freeCard = w.presetCards.find((btn) => btn.dataset.presetKey === "free");
@@ -1603,7 +1609,7 @@ async function runTests() {
       // 10. Selections collection captures synthesisModel
       sidebar.applyOnboardingPreset("recommended");
       let sel = sidebar.collectOnboardingSelections();
-      assert.strictEqual(sel.synthesisModel, "openrouter/google/gemini-3.8-flash");
+      assert.strictEqual(sel.synthesisModel, "openrouter/~google/gemini-neon-latest");
 
       sidebar.applyOnboardingPreset("free");
       sel = sidebar.collectOnboardingSelections();
