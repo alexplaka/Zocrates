@@ -2934,12 +2934,12 @@ const ONBOARDING_PRESETS = {
     description: "Best research quality, zero data retention on conversion; uses paid OpenRouter models.",
     fields: {
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
+      model: "openrouter/~deepseek/deepseek-flash-latest",
       synthesisModel: "openrouter/google/gemini-3.8-flash",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/mongodb/voyage-4",
       vlmChoice: "openrouter",
-      vlmModel: "openrouter/deepseek/deepseek-v4.1-flash",
+      vlmModel: "openrouter/~deepseek/deepseek-flash-latest",
       vlmBackupModel: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       vlmMaxImagesPerDoc: 100,
     },
@@ -3256,7 +3256,7 @@ function renderOnboardingWizardCard() {
           if (w.activePresetKey === "free") {
             w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "openrouter/free";
           } else {
-            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~z-ai/glm-flash-latest";
+            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~deepseek/deepseek-flash-latest";
           }
         }
       }
@@ -3279,7 +3279,7 @@ function renderOnboardingWizardCard() {
     "Model slug sent to the provider (OpenRouter presets use openrouter-prefixed slugs; local providers take their own model names).");
   const modelInput = el(modelField, "input", "onboarding-input");
   modelInput.type = "text";
-  modelInput.placeholder = "openrouter/~z-ai/glm-flash-latest";
+  modelInput.placeholder = "openrouter/~deepseek/deepseek-flash-latest";
   w.modelInput = modelInput;
 
   const synthField = labeledField(aiSection, "Synthesis model (optional)");
@@ -3388,7 +3388,7 @@ function renderOnboardingWizardCard() {
   vlmOllama.value = "ollama";
   vlmOlLabel.appendChild(document.createTextNode(" Ollama vision model"));
   const vlmModelRow = labeledField(vlmSection, "Vision model",
-    "OpenRouter slug (e.g. openrouter/deepseek/deepseek-v4.1-flash) or your Ollama vision model name.");
+    "OpenRouter slug (e.g. openrouter/~deepseek/deepseek-flash-latest) or your Ollama vision model name.");
   const vlmModelInput = el(vlmModelRow, "input", "onboarding-input");
   vlmModelInput.type = "text";
   w.vlmModelRow = vlmModelRow;
@@ -3529,7 +3529,7 @@ function syncOnboardingAiEngineUi(w) {
       if (w.activePresetKey === "free") {
         w.modelInput.placeholder = "openrouter/free";
       } else {
-        w.modelInput.placeholder = "openrouter/~z-ai/glm-flash-latest";
+        w.modelInput.placeholder = "openrouter/~deepseek/deepseek-flash-latest";
       }
     }
     if (w.synthesisModelInput) {

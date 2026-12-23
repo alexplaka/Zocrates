@@ -141,11 +141,11 @@ async function runTests() {
   // =========================================================================
   test("presets: mapPresetToWizardFields matches the tier JSON for all three tiers", () => {
     const rec = sidebar.mapPresetToWizardFields("recommended");
-    assert.strictEqual(rec.model, "openrouter/~z-ai/glm-flash-latest");
+    assert.strictEqual(rec.model, "openrouter/~deepseek/deepseek-flash-latest");
     assert.strictEqual(rec.synthesisModel, "openrouter/google/gemini-3.8-flash");
     assert.strictEqual(rec.embedMode, "cloud");
     assert.strictEqual(rec.cloudEmbeddingModel, "openrouter/mongodb/voyage-4");
-    assert.strictEqual(rec.vlmModel, "openrouter/deepseek/deepseek-v4.1-flash");
+    assert.strictEqual(rec.vlmModel, "openrouter/~deepseek/deepseek-flash-latest");
     assert.strictEqual(rec.vlmBackupModel, "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free");
     assert.strictEqual(rec.vlmMaxImagesPerDoc, 100);
     assert.strictEqual(rec.warning, false);
@@ -177,7 +177,7 @@ async function runTests() {
     const custom = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
+      model: "openrouter/~deepseek/deepseek-flash-latest",
       synthesisModel: "openrouter/anthropic/claude-3.5-sonnet",
     });
     assert.strictEqual(
@@ -193,7 +193,7 @@ async function runTests() {
     const empty = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
+      model: "openrouter/~deepseek/deepseek-flash-latest",
       synthesisModel: "",
     });
     assert.strictEqual(empty.llmConfig.override_agent_models.library_synthesizer.model, null);
@@ -203,7 +203,7 @@ async function runTests() {
     const whitespace = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
+      model: "openrouter/~deepseek/deepseek-flash-latest",
       synthesisModel: "   ",
     });
     assert.strictEqual(whitespace.llmConfig.override_agent_models.library_synthesizer.model, null);
@@ -220,13 +220,13 @@ async function runTests() {
     const p = sidebar.buildOnboardingFinishPayloads({
       preset: "recommended",
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
+      model: "openrouter/~deepseek/deepseek-flash-latest",
       openrouterKey: "sk-test",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/mongodb/voyage-4",
       converterId: "markitdown",
       vlmChoice: "openrouter",
-      vlmModel: "openrouter/deepseek/deepseek-v4.1-flash",
+      vlmModel: "openrouter/~deepseek/deepseek-flash-latest",
       profile: "  compbio researcher  ",
       email: "me@example.edu",
     });
@@ -1361,7 +1361,7 @@ async function runTests() {
 
       recBtn.dispatchEvent("click");
       assert.strictEqual(w.activePresetKey, "recommended");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
 
       w.providerSelect.value = "vllm";
@@ -1496,9 +1496,9 @@ async function runTests() {
       // 1. Recommended preset is pre-selected by default
       assert.strictEqual(w.activePresetKey, "recommended");
       assert.strictEqual(w.providerSelect.value, "openrouter_llm");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash");
       assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
 
@@ -1521,9 +1521,9 @@ async function runTests() {
       sidebar.applyOnboardingPreset("recommended");
       assert.strictEqual(w.activePresetKey, "recommended");
       assert.strictEqual(w.providerSelect.value, "openrouter_llm");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash");
       assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
 
@@ -1555,9 +1555,9 @@ async function runTests() {
       // 6. Switching back to openrouter_llm when modelInput is empty restores recommended model
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
-      assert.strictEqual(w.modelInput.placeholder, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
       assert.strictEqual(w.synthesisModelInput.value, "openrouter/google/gemini-3.8-flash", "recommended default restored when empty on switch to openrouter");
       assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/google/gemini-3.8-flash");
 
@@ -1567,7 +1567,7 @@ async function runTests() {
       w.modelInput.value = "gemma4:12b";
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
-      assert.strictEqual(w.modelInput.value, "openrouter/~z-ai/glm-flash-latest");
+      assert.strictEqual(w.modelInput.value, "openrouter/~deepseek/deepseek-flash-latest");
 
       // 8. Free preset card click updates placeholder to openrouter/free router and pre-fills free synthesis model
       const freeCard = w.presetCards.find((btn) => btn.dataset.presetKey === "free");
