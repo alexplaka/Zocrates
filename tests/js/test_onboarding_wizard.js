@@ -153,7 +153,7 @@ async function runTests() {
 
     const free = sidebar.mapPresetToWizardFields("free");
     assert.strictEqual(free.model, "openrouter/free");
-    assert.strictEqual(free.synthesisModel, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
+    assert.strictEqual(free.synthesisModel, "");
     assert.strictEqual(free.cloudEmbeddingModel, "openrouter/nvidia/nemotron-3.5-embed-1b:free");
     assert.strictEqual(free.vlmModel, "openrouter/free");
     assert.strictEqual(free.vlmBackupModel, "openrouter/nvidia/nemotron-3.5-super-vl:free");
@@ -264,7 +264,13 @@ async function runTests() {
     assert.strictEqual(p.llmConfig.enable_adaptive_compaction, false);
     assert.strictEqual(
       p.llmConfig.override_agent_models.library_synthesizer.model,
-      "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+      null,
+      "Free tier synthesizer inherits the main router instead of overriding it"
+    );
+    assert.strictEqual(
+      p.llmConfig.override_agent_models.online_synthesizer.model,
+      null,
+      "Free tier online synthesizer inherits the main router instead of overriding it"
     );
     assert.strictEqual(p.ragConverter.vlm_captioning_model, "openrouter/free");
     assert.strictEqual(
@@ -1574,10 +1580,10 @@ async function runTests() {
       assert.strictEqual(w.vlmModel.value, "openrouter/free");
       assert.strictEqual(
         w.synthesisModelInput.value,
-        "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-        "clicking free preset card sets synthesisModel to openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+        "",
+        "clicking free preset card leaves synthesisModel blank to inherit the main model"
       );
-      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
+      assert.strictEqual(w.synthesisModelInput.placeholder, "Leave blank to inherit main model");
 
       // 9. From free preset, switching to local clears nvidia default slug
       w.providerSelect.value = "ollama";
@@ -1591,8 +1597,8 @@ async function runTests() {
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
       assert.strictEqual(w.modelInput.value, "openrouter/free");
-      assert.strictEqual(w.synthesisModelInput.value, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
-      assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
+      assert.strictEqual(w.synthesisModelInput.value, "");
+      assert.strictEqual(w.synthesisModelInput.placeholder, "Leave blank to inherit main model");
 
       // 10. Selections collection captures synthesisModel
       sidebar.applyOnboardingPreset("recommended");
@@ -1601,7 +1607,7 @@ async function runTests() {
 
       sidebar.applyOnboardingPreset("free");
       sel = sidebar.collectOnboardingSelections();
-      assert.strictEqual(sel.synthesisModel, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
+      assert.strictEqual(sel.synthesisModel, "");
 
       sidebar.applyOnboardingPreset("offline");
       sel = sidebar.collectOnboardingSelections();

@@ -2968,7 +2968,7 @@ const ONBOARDING_PRESETS = {
     fields: {
       provider: "openrouter_llm",
       model: "openrouter/free",
-      synthesisModel: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+      synthesisModel: "",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/nvidia/nemotron-3.5-embed-1b:free",
       vlmChoice: "openrouter",
@@ -2980,9 +2980,9 @@ const ONBOARDING_PRESETS = {
       override_agent_models: {
         coordinator: { model: null, thinking_level: "medium" },
         library_search: { model: null, thinking_level: "low" },
-        library_synthesizer: { model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", thinking_level: "high" },
+        library_synthesizer: { model: null, thinking_level: "high" },
         online_search: { model: null, thinking_level: "low" },
-        online_synthesizer: { model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", thinking_level: "high" },
+        online_synthesizer: { model: null, thinking_level: "high" },
       },
       citation_verification_provider: "openrouter",
       citation_verification_model: "~perplexity/pplx-decider-flash-latest:free",
@@ -3262,10 +3262,8 @@ function renderOnboardingWizardCard() {
       }
       if (w.synthesisModelInput && typeof w.synthesisModelInput.value === "string") {
         const sVal = w.synthesisModelInput.value.trim();
-        if (!sVal) {
-          if (w.activePresetKey === "free") {
-            w.synthesisModelInput.value = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
-          } else if (w.activePresetKey === "recommended" || !w.activePresetKey) {
+        if (!sVal && w.activePresetKey !== "free") {
+          if (w.activePresetKey === "recommended" || !w.activePresetKey) {
             w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
           }
         }
@@ -3536,15 +3534,13 @@ function syncOnboardingAiEngineUi(w) {
     }
     if (w.synthesisModelInput) {
       const synthVal = typeof w.synthesisModelInput.value === "string" ? w.synthesisModelInput.value.trim() : "";
-      if (!synthVal) {
-        if (w.activePresetKey === "free") {
-          w.synthesisModelInput.value = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
-        } else if (w.activePresetKey === "recommended" || !w.activePresetKey) {
+      if (!synthVal && w.activePresetKey !== "free") {
+        if (w.activePresetKey === "recommended" || !w.activePresetKey) {
           w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
         }
       }
       if (w.activePresetKey === "free") {
-        w.synthesisModelInput.placeholder = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+        w.synthesisModelInput.placeholder = "Leave blank to inherit main model";
       } else {
         w.synthesisModelInput.placeholder = "openrouter/google/gemini-3.8-flash";
       }
