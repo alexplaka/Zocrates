@@ -3897,6 +3897,9 @@ async function finishOnboardingConfigure(skipIndexing = false) {
       body: JSON.stringify(payloads.llmConfig),
     });
     if (!llmRes.ok) throw new Error(`AI engine settings failed (${llmRes.status})`);
+    if (payloads.llmConfig && payloads.llmConfig.llm_model) {
+      updateDisplayedModelName(payloads.llmConfig.llm_model, payloads.llmConfig.llm_provider || null);
+    }
     if (status) setOnboardingStatus(status, "Switching embeddings\u2026");
     const ragRes = await fetch(`${BACKEND_URL}/rag/model`, {
       method: "POST",

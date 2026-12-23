@@ -1949,6 +1949,11 @@ async function runTests() {
         "Start Indexing must POST /config, /rag/model, /rag/converter in sequence"
       );
       assert.ok(postUrls1.includes("/sync/stream"), "Start Indexing must open /sync/stream");
+      assert.strictEqual(
+        env.document.getElementById("model-name-display").textContent,
+        "OpenRouter: ~anthropic/claude-sonnet-latest",
+        "Model indicator must update immediately after onboarding saves the LLM config"
+      );
 
       // Clean up after Part 1
       sidebar.setOnboardingStage("ready");
