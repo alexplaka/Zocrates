@@ -3357,7 +3357,6 @@ function renderOnboardingWizardCard() {
   cloudModelInput.placeholder = "openrouter/mongodb/voyage-4";
   w.cloudEmbeddingRow = cloudRow;
   w.cloudEmbeddingModel = cloudModelInput;
-  w.dimensionLine = el(embSection, "div", "onboarding-hardware-line");
   const syncEmbedModeUi = () => {
     cloudRow.style.display = embedCloud.checked ? "flex" : "none";
   };
@@ -3649,13 +3648,9 @@ async function loadOnboardingWizardDefaults(w) {
     if (!res.ok) return;
     const data = await res.json();
     const hw = data && data.hardware || {};
-    const emb = data && data.embedding_info || {};
     const hwBits = [];
     if (hw.ram_gb !== undefined) hwBits.push(`${Math.round(hw.ram_gb)} GB RAM`);
     if (hw.gpu_name) hwBits.push(hw.gpu_name);
-    if (w.dimensionLine) {
-      w.dimensionLine.textContent = `Active embedding: ${emb.active_model || emb.mode || "local"} · dimension ${emb.dimension != null ? emb.dimension : "(auto on first embed)"}`;
-    }
     if (w.hardwareLine) {
       w.hardwareLine.textContent = hwBits.length ? `Detected: ${hwBits.join(" \u00b7 ")}` : "Hardware detection unavailable.";
     }
