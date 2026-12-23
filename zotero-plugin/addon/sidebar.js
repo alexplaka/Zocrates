@@ -2969,8 +2969,8 @@ const ONBOARDING_PRESETS = {
       provider: "openrouter_llm",
       model: "openrouter/free",
       synthesisModel: "",
-      embedMode: "cloud",
-      cloudEmbeddingModel: "openrouter/nvidia/nemotron-3.5-embed-1b:free",
+      embedMode: "local",
+      cloudEmbeddingModel: "",
       vlmChoice: "openrouter",
       vlmModel: "openrouter/free",
       vlmBackupModel: "openrouter/nvidia/nemotron-3.5-super-vl:free",
@@ -3285,7 +3285,7 @@ function renderOnboardingWizardCard() {
   const synthField = labeledField(aiSection, "Synthesis model (optional)");
   const synthHelper = el(synthField, "div", "onboarding-helper");
   synthHelper.appendChild(document.createTextNode(
-    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. The recommended model was selected for its very low hallucination rate. If left blank, inherits the main model. Check the "
+    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. We recommended selecting a model with a low hallucination rate. If left blank, inherits the main model. Check the "
   ));
   const gpqaLink = el(synthHelper, "a", "onboarding-link", "OpenRouter GPQA Diamond");
   gpqaLink.href = "https://openrouter.ai/benchmarks/gpqa-diamond";

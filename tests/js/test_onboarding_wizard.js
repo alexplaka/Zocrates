@@ -154,7 +154,8 @@ async function runTests() {
     const free = sidebar.mapPresetToWizardFields("free");
     assert.strictEqual(free.model, "openrouter/free");
     assert.strictEqual(free.synthesisModel, "");
-    assert.strictEqual(free.cloudEmbeddingModel, "openrouter/nvidia/nemotron-3.5-embed-1b:free");
+    assert.strictEqual(free.embedMode, "local");
+    assert.strictEqual(free.cloudEmbeddingModel, "");
     assert.strictEqual(free.vlmModel, "openrouter/free");
     assert.strictEqual(free.vlmBackupModel, "openrouter/nvidia/nemotron-3.5-super-vl:free");
     assert.strictEqual(free.vlmMaxImagesPerDoc, 3);
@@ -249,6 +250,8 @@ async function runTests() {
 
   test("presets: Free tier includes the free reranker slug (P1-1 regression)", () => {
     const p = sidebar.buildOnboardingFinishPayloads({ preset: "free" });
+    assert.strictEqual(p.ragModel.mode, "local");
+    assert.strictEqual(p.ragModel.model_name, undefined);
     assert.strictEqual(
       p.llmConfig.reranker_model,
       "nvidia/nemotron-3.5-rerank-8b:free",
