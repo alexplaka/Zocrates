@@ -168,6 +168,7 @@ const aboutInfoBtn = document.getElementById("about-info-btn");
 const aboutReportIssueBtn = document.getElementById("about-report-issue-btn");
 const aboutDiscussionsBtn = document.getElementById("about-discussions-btn");
 const aboutOpenDocsBtn = document.getElementById("about-open-docs-btn");
+const aboutStarGithubBtn = document.getElementById("about-star-github-btn");
 const aboutOpenLogBtn = document.getElementById("about-open-log-btn");
 
 const AGENT_DISPLAY_NAMES = {
@@ -2514,6 +2515,10 @@ function renderOrUpdateBootstrapProgressCard(evt) {
     versionLine.id = "bootstrap-card-version";
     card.appendChild(versionLine);
 
+    const linksRow = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    linksRow.className = "bootstrap-card-links";
+    card.appendChild(linksRow);
+
     const releaseLink = document.createElementNS("http://www.w3.org/1999/xhtml", "a");
     releaseLink.className = "bootstrap-card-release-link";
     releaseLink.id = "bootstrap-card-release-link";
@@ -2522,7 +2527,17 @@ function renderOrUpdateBootstrapProgressCard(evt) {
     releaseLink.target = "_blank";
     releaseLink.setAttribute("target", "_blank");
     releaseLink.setAttribute("rel", "noopener noreferrer");
-    card.appendChild(releaseLink);
+    linksRow.appendChild(releaseLink);
+
+    const starLink = document.createElementNS("http://www.w3.org/1999/xhtml", "a");
+    starLink.className = "bootstrap-card-release-link bootstrap-card-star-link";
+    starLink.id = "bootstrap-card-star-link";
+    starLink.textContent = "⭐ Star on GitHub";
+    starLink.href = "https://github.com/alexplaka/Zocrates";
+    starLink.target = "_blank";
+    starLink.setAttribute("target", "_blank");
+    starLink.setAttribute("rel", "noopener noreferrer");
+    linksRow.appendChild(starLink);
 
     const bar = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
     bar.className = "bootstrap-progress-bar";
@@ -3366,7 +3381,7 @@ function renderOnboardingWizardCard() {
   omniscienceLink.target = "_blank";
   omniscienceLink.setAttribute("target", "_blank");
   synthHelper.appendChild(document.createTextNode(
-    " benchmark for top-ranking knowledge-based reasoning models. If left blank, inherits the main model."
+    " benchmarks for top-ranking knowledge-based reasoning models. If left blank, inherits the main model."
   ));
   const synthInput = el(synthField, "input", "onboarding-input");
   synthInput.type = "text";
@@ -13021,6 +13036,16 @@ if (aboutOpenDocsBtn) {
     hideAllFlyoutSubmenus();
 
     launchExternalUrl("https://alexplaka.github.io/Zocrates/docs/");
+  });
+}
+
+if (aboutStarGithubBtn) {
+  aboutStarGithubBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (moreActionsDropdown) moreActionsDropdown.classList.add("hidden");
+    hideAllFlyoutSubmenus();
+
+    launchExternalUrl("https://github.com/alexplaka/Zocrates");
   });
 }
 
