@@ -1492,7 +1492,16 @@ async function runTests() {
       const synthHelper = synthField.querySelector("div.onboarding-helper");
       assert.ok(synthHelper.textContent.includes("top-ranking knowledge-based reasoning models"));
       assert.ok(synthHelper.textContent.includes("low hallucination rate"));
-      const gpqaLink = synthHelper.querySelector("a.onboarding-link");
+      const hallucinationLink = Array.from(synthHelper.querySelectorAll("a.onboarding-link"))
+        .find((a) => a.textContent === "hallucination rate");
+      assert.ok(hallucinationLink, "Hallucination rate link must exist");
+      assert.strictEqual(
+        hallucinationLink.href,
+        "https://artificialanalysis.ai/evaluations/omniscience#aa-omniscience-hallucination-rate"
+      );
+      assert.strictEqual(hallucinationLink.getAttribute("target"), "_blank");
+      const gpqaLink = Array.from(synthHelper.querySelectorAll("a.onboarding-link"))
+        .find((a) => a.textContent.includes("GPQA Diamond"));
       assert.ok(gpqaLink, "GPQA Diamond link must exist");
       assert.strictEqual(gpqaLink.href, "https://openrouter.ai/benchmarks/gpqa-diamond");
       assert.strictEqual(gpqaLink.getAttribute("target"), "_blank");

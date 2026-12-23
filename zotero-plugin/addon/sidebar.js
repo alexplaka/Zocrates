@@ -3347,7 +3347,14 @@ function renderOnboardingWizardCard() {
   const synthField = labeledField(aiSection, "Synthesis model (optional)");
   const synthHelper = el(synthField, "div", "onboarding-helper");
   synthHelper.appendChild(document.createTextNode(
-    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. We recommended selecting a model with a low hallucination rate. If left blank, inherits the main model. Check the "
+    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. We recommend selecting a model with a low "
+  ));
+  const hallucinationLink = el(synthHelper, "a", "onboarding-link", "hallucination rate");
+  hallucinationLink.href = "https://artificialanalysis.ai/evaluations/omniscience#aa-omniscience-hallucination-rate";
+  hallucinationLink.target = "_blank";
+  hallucinationLink.setAttribute("target", "_blank");
+  synthHelper.appendChild(document.createTextNode(
+    ". Check the "
   ));
   const gpqaLink = el(synthHelper, "a", "onboarding-link", "OpenRouter GPQA Diamond");
   gpqaLink.href = "https://openrouter.ai/benchmarks/gpqa-diamond";
@@ -3359,7 +3366,7 @@ function renderOnboardingWizardCard() {
   omniscienceLink.target = "_blank";
   omniscienceLink.setAttribute("target", "_blank");
   synthHelper.appendChild(document.createTextNode(
-    " benchmark for top-ranking knowledge-based reasoning models."
+    " benchmark for top-ranking knowledge-based reasoning models. If left blank, inherits the main model."
   ));
   const synthInput = el(synthField, "input", "onboarding-input");
   synthInput.type = "text";
