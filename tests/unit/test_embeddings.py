@@ -101,6 +101,18 @@ def test_openrouter_embedder_mock():
         assert embedder.dimension == 3
 
 
+def test_openrouter_embedder_legacy_persisted_dimension_respected():
+    """Legacy profiles keep using their persisted dimension after registry entries are removed."""
+    legacy_cfg = {
+        "embedding_provider": "cloud",
+        "embedding_model": "openrouter/nvidia/nemotron-3-embed-1b:free",
+        "embedding_dimension": 1024,
+    }
+    with patch("zocrates.config.load_zocrates_config", return_value=legacy_cfg):
+        embedder = OpenRouterEmbedder(model_name="openrouter/nvidia/nemotron-3-embed-1b:free")
+    assert embedder.dimension == 1024
+
+
 def test_openrouter_embeddings_retry_backoff_on_rate_limit():
     """Verify OpenRouterEmbeddings retries with exponential backoff on RateLimitError and succeeds."""
     import litellm

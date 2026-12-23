@@ -768,6 +768,31 @@ class TestCostEstimateEndpoint:
                 assert data["datalab_fallback_id"] is None
                 assert data["non_pdf_already_converted_count"] == 0
 
+    def test_cost_estimate_vlm_free_router_classified_free(self, client, tmp_path) -> None:
+        """The Free preset's openrouter/free VLM router must report is_free_tier=true."""
+        mock_syncer = MagicMock()
+        mock_syncer._zotero_data_dir = tmp_path
+        mock_syncer.db.get_all_convertible_attachments.return_value = []
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer), \
+             patch("zocrates.config.get_datalab_processing_mode", return_value="balanced"), \
+             patch("zocrates.config.get_datalab_merge_cross_page", return_value=False), \
+             patch("zocrates.config.get_enable_vlm_captioning", return_value=True), \
+             patch("zocrates.config.get_vlm_captioning_provider", return_value="openrouter"), \
+             patch("zocrates.config.get_vlm_captioning_model", return_value="openrouter/free"), \
+             patch("zocrates.config.get_vlm_captioning_local_model", return_value=""), \
+             patch("zocrates.config.get_vlm_captioning_backup_model",
+                   return_value="openrouter/nvidia/nemotron-3.5-super-vl:free"), \
+             patch("zocrates.config.get_vlm_max_images_per_doc", return_value=3):
+            res = client.get("/cost-estimate?converter_id=markitdown")
+
+        assert res.status_code == 200
+        vlm_info = res.json()["vlm_captioning"]
+        assert vlm_info["enabled"] is True
+        assert vlm_info["provider"] == "openrouter"
+        assert vlm_info["model"] == "openrouter/free"
+        assert vlm_info["is_free_tier"] is True
+
     def test_cost_estimate_parent_item_resolution(self, client, tmp_path) -> None:
         mock_syncer = MagicMock()
         dummy_pdf = tmp_path / "parent_paper.pdf"

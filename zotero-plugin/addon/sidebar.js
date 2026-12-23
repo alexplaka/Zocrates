@@ -2299,6 +2299,7 @@ function applyBootstrapProgressStateToCard(evt) {
           link.setAttribute("class", "onboarding-link");
           link.target = "_blank";
           link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
           link.textContent = "Microsoft Visual C++ Redistributable Documentation & Downloads ↗";
           linkWrap.appendChild(link);
 
@@ -2414,6 +2415,7 @@ function applyBootstrapProgressStateToCard(evt) {
           link.setAttribute("class", "onboarding-link");
           link.target = "_blank";
           link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
           link.textContent = "Astral uv Installation Documentation ↗";
           linkWrap.appendChild(link);
 
@@ -3368,6 +3370,7 @@ function renderOnboardingWizardCard() {
   hallucinationLink.href = "https://artificialanalysis.ai/evaluations/omniscience#aa-omniscience-hallucination-rate";
   hallucinationLink.target = "_blank";
   hallucinationLink.setAttribute("target", "_blank");
+  hallucinationLink.setAttribute("rel", "noopener noreferrer");
   synthHelper.appendChild(document.createTextNode(
     ". Check the "
   ));
@@ -3375,11 +3378,13 @@ function renderOnboardingWizardCard() {
   gpqaLink.href = "https://openrouter.ai/benchmarks/gpqa-diamond";
   gpqaLink.target = "_blank";
   gpqaLink.setAttribute("target", "_blank");
+  gpqaLink.setAttribute("rel", "noopener noreferrer");
   synthHelper.appendChild(document.createTextNode(" and "));
   const omniscienceLink = el(synthHelper, "a", "onboarding-link", "Artificial Analysis Omniscience");
   omniscienceLink.href = "https://artificialanalysis.ai/evaluations/omniscience";
   omniscienceLink.target = "_blank";
   omniscienceLink.setAttribute("target", "_blank");
+  omniscienceLink.setAttribute("rel", "noopener noreferrer");
   synthHelper.appendChild(document.createTextNode(
     " benchmarks for top-ranking knowledge-based reasoning models. If left blank, inherits the main model."
   ));
@@ -3406,6 +3411,8 @@ function renderOnboardingWizardCard() {
   const openrouterLink = el(keyHelper, "a", "onboarding-link", "https://openrouter.ai/");
   openrouterLink.href = "https://openrouter.ai/";
   openrouterLink.target = "_blank";
+  openrouterLink.setAttribute("target", "_blank");
+  openrouterLink.setAttribute("rel", "noopener noreferrer");
   keyHelper.appendChild(document.createTextNode(" and create an API key."));
   const keyInput = el(keyField, "input", "onboarding-input");
   keyInput.type = "password";

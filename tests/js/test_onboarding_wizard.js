@@ -1500,16 +1500,19 @@ async function runTests() {
         "https://artificialanalysis.ai/evaluations/omniscience#aa-omniscience-hallucination-rate"
       );
       assert.strictEqual(hallucinationLink.getAttribute("target"), "_blank");
+      assert.strictEqual(hallucinationLink.getAttribute("rel"), "noopener noreferrer");
       const gpqaLink = Array.from(synthHelper.querySelectorAll("a.onboarding-link"))
         .find((a) => a.textContent.includes("GPQA Diamond"));
       assert.ok(gpqaLink, "GPQA Diamond link must exist");
       assert.strictEqual(gpqaLink.href, "https://openrouter.ai/benchmarks/gpqa-diamond");
       assert.strictEqual(gpqaLink.getAttribute("target"), "_blank");
+      assert.strictEqual(gpqaLink.getAttribute("rel"), "noopener noreferrer");
       const omniscienceLink = Array.from(synthHelper.querySelectorAll("a.onboarding-link"))
         .find((a) => a.textContent.includes("Omniscience"));
       assert.ok(omniscienceLink, "Artificial Analysis Omniscience link must exist");
       assert.strictEqual(omniscienceLink.href, "https://artificialanalysis.ai/evaluations/omniscience");
       assert.strictEqual(omniscienceLink.getAttribute("target"), "_blank");
+      assert.strictEqual(omniscienceLink.getAttribute("rel"), "noopener noreferrer");
 
       // 1. Recommended preset is pre-selected by default
       assert.strictEqual(w.activePresetKey, "recommended");

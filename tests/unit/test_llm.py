@@ -113,11 +113,15 @@ def test_openrouter_model_fetching(tmp_path):
         models = await get_openrouter_models(zotero_data_dir=tmp_path, force_refresh=True)
         assert isinstance(models, list)
         assert len(models) > 0
+        assert models[0]["input_modalities"] == ["text"]
+        assert models[0]["output_modalities"] == ["text"]
 
         embed_models = await get_openrouter_models(target_type="embedding", zotero_data_dir=tmp_path,
                                                    force_refresh=True)
         assert isinstance(embed_models, list)
         assert len(embed_models) > 0
+        assert embed_models[0]["input_modalities"] == ["text"]
+        assert embed_models[0]["output_modalities"] == ["embeddings"]
 
         decision_models = await get_openrouter_models(target_type="decision", zotero_data_dir=tmp_path,
                                                       force_refresh=True)
@@ -140,6 +144,9 @@ def test_openrouter_model_fetching(tmp_path):
                 "id": "anthropic/claude-3.5-sonnet",
                 "name": "Anthropic: Claude 3.5 Sonnet",
                 "context_length": 200000,
+                # Conflicting top-level descriptor arrays must lose to architecture fields.
+                "input_modalities": [{"type": "image"}, {"type": "audio"}],
+                "output_modalities": [{"type": "image"}],
                 "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
                 "pricing": {"prompt": "0.000003", "completion": "0.000015"},
             }
@@ -154,6 +161,10 @@ def test_openrouter_model_fetching(tmp_path):
                 "id": "nvidia/nemotron-3.5-embed-1b:free",
                 "name": "NVIDIA: Nemotron 3 Embed 1B (free)",
                 "context_length": 32768,
+                # OpenRouter's embedding catalog emits top-level descriptor dicts
+                # that conflict with the string-list architecture modalities.
+                "input_modalities": [{"type": "image"}, {"type": "audio"}],
+                "output_modalities": [{"type": "text"}],
                 "architecture": {"input_modalities": ["text"], "output_modalities": ["embeddings"]},
                 "pricing": {"prompt": "0", "completion": "0"},
             }
@@ -338,7 +349,12 @@ def test_build_agent_llm_free_model_has_no_implicit_fallback():
 def test_openrouter_router_model_id_and_resolution():
     from unittest.mock import AsyncMock
 
-    from zocrates.llm import _resolve_model_name, build_agent_llm, qualify_openrouter_router_model
+    from zocrates.llm import (
+        _resolve_model_name,
+        build_agent_llm,
+        is_free_openrouter_model,
+        qualify_openrouter_router_model,
+    )
 
     assert qualify_openrouter_router_model("openrouter/free") == "openrouter/openrouter/free"
     assert qualify_openrouter_router_model("openrouter/auto-code") == "openrouter/openrouter/auto-code"
@@ -347,12 +363,18 @@ def test_openrouter_router_model_id_and_resolution():
     assert qualify_openrouter_router_model("openrouter/nvidia/nemotron-3.5-lightning:free") == (
         "openrouter/nvidia/nemotron-3.5-lightning:free"
     )
+    # Bare frontend-normalized router aliases qualify to the same LiteLLM id.
+    assert qualify_openrouter_router_model("free") == "openrouter/openrouter/free"
+    assert qualify_openrouter_router_model("auto") == "openrouter/openrouter/auto"
+    assert qualify_openrouter_router_model("openrouter/openrouter/auto") == "openrouter/openrouter/auto"
 
     assert _resolve_model_name("openrouter/free", "openrouter_llm") == "openrouter/openrouter/free"
     assert (
         _resolve_model_name("openrouter/openrouter/free", "openrouter_llm")
         == "openrouter/openrouter/free"
     )
+    assert _resolve_model_name("free", "openrouter_llm") == "openrouter/openrouter/free"
+    assert _resolve_model_name("auto", "openrouter_llm") == "openrouter/openrouter/auto"
     # Non-router org-less ids keep the pre-existing provider-prefix behavior
     assert (
         _resolve_model_name("openrouter/custom-coord", "openrouter_llm")
@@ -370,6 +392,25 @@ def test_openrouter_router_model_id_and_resolution():
     )
     assert router_llm.model == "openrouter/openrouter/free"
 
+    bare_free_llm = build_agent_llm(
+        {"model": "free"},
+        global_cfg={"llm_provider": "openrouter_llm", "llm_model": "nvidia/nemotron-3.5-lightning:free"},
+    )
+    assert bare_free_llm.model == "openrouter/openrouter/free"
+
+    bare_auto_llm = build_agent_llm(
+        {"model": "auto"},
+        global_cfg={"llm_provider": "openrouter_llm", "llm_model": "nvidia/nemotron-3.5-lightning:free"},
+    )
+    assert bare_auto_llm.model == "openrouter/openrouter/auto"
+
+    assert is_free_openrouter_model("openrouter/free") is True
+    assert is_free_openrouter_model("openrouter/openrouter/free") is True
+    assert is_free_openrouter_model("free") is True
+    assert is_free_openrouter_model("openrouter/nvidia/nemotron-3.5-lightning:free") is True
+    assert is_free_openrouter_model("openrouter/~anthropic/claude-sonnet-latest") is False
+    assert is_free_openrouter_model("") is False
+
     raw_router = [
         {
             "id": "openrouter/free",
@@ -383,6 +424,59 @@ def test_openrouter_router_model_id_and_resolution():
         models = asyncio.run(get_openrouter_models())
     # Catalog keeps the legacy unprefixed router id; resolution qualifies it for LiteLLM
     assert [m["id"] for m in models] == ["openrouter/free"]
+
+
+def test_openrouter_model_filtering_prefers_architecture_modalities():
+    from unittest.mock import AsyncMock
+
+    raw_models = [
+        {
+            "id": "vendor/arch-allows-llm",
+            "name": "Arch Allows LLM",
+            "context_length": 1000,
+            # Top-level arrays would exclude it under the old precedence; architecture includes it.
+            "input_modalities": ["image"],
+            "output_modalities": ["image"],
+            "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0", "completion": "0"},
+        },
+        {
+            "id": "vendor/arch-rejects-llm",
+            "name": "Arch Rejects LLM",
+            "context_length": 1000,
+            # Top-level arrays would include it under the old precedence; architecture excludes it.
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "architecture": {"input_modalities": ["image"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0", "completion": "0"},
+        },
+        {
+            "id": "vendor/arch-embedding",
+            "name": "Arch Embedding",
+            "context_length": 1000,
+            "input_modalities": [{"type": "image"}],
+            "output_modalities": [{"type": "text"}],
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["embeddings"]},
+            "pricing": {"prompt": "0", "completion": "0"},
+        },
+    ]
+
+    with patch("zocrates.llm.fetch_and_cache_openrouter_models", new=AsyncMock(return_value=raw_models)):
+        llm_models = asyncio.run(get_openrouter_models(target_type="llm"))
+        embed_models = asyncio.run(get_openrouter_models(target_type="embedding"))
+
+    llm_by_id = {m["id"]: m for m in llm_models}
+    assert "openrouter/vendor/arch-allows-llm" in llm_by_id
+    assert llm_by_id["openrouter/vendor/arch-allows-llm"]["input_modalities"] == ["text", "image"]
+    assert llm_by_id["openrouter/vendor/arch-allows-llm"]["output_modalities"] == ["text"]
+    assert "openrouter/vendor/arch-rejects-llm" not in llm_by_id
+    assert "openrouter/vendor/arch-embedding" not in llm_by_id
+
+    embed_by_id = {m["id"]: m for m in embed_models}
+    assert "openrouter/vendor/arch-embedding" in embed_by_id
+    assert embed_by_id["openrouter/vendor/arch-embedding"]["input_modalities"] == ["text"]
+    assert embed_by_id["openrouter/vendor/arch-embedding"]["output_modalities"] == ["embeddings"]
+    assert "openrouter/vendor/arch-rejects-llm" not in embed_by_id
 
 
 def test_build_agent_llm_precedence(tmp_path):

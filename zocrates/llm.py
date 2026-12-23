@@ -38,10 +38,11 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 86400  # 24 hours default expiration
 
 # OpenRouter router slugs are the only OpenRouter model IDs whose own name starts
-# with "openrouter/". Stored/catalog ids arrive as the bare router slug (e.g.
-# "openrouter/free"), which LiteLLM would otherwise split into provider
-# "openrouter" + model "free". Qualify only these known router slugs with the
-# extra LiteLLM provider prefix; leave every other slug untouched.
+# with "openrouter/". Stored/catalog ids arrive either as the legacy slug (e.g.
+# "openrouter/free") or as a bare frontend-normalized slug (e.g. "free"), which
+# LiteLLM would otherwise split into provider "openrouter" + model "free".
+# Qualify only these known router slugs with the extra LiteLLM provider prefix;
+# leave every other slug untouched.
 OPENROUTER_ROUTER_SLUGS: frozenset[str] = frozenset(
     {
         "openrouter/auto",
@@ -54,13 +55,33 @@ OPENROUTER_ROUTER_SLUGS: frozenset[str] = frozenset(
     }
 )
 
+OPENROUTER_BARE_ROUTER_SLUGS: frozenset[str] = frozenset(
+    slug.removeprefix("openrouter/") for slug in OPENROUTER_ROUTER_SLUGS
+)
+
 
 def qualify_openrouter_router_model(model_name: str) -> str:
-    """Prefix bare OpenRouter router slugs for LiteLLM; other ids are unchanged."""
+    """Prefix OpenRouter router slugs for LiteLLM; other ids are unchanged."""
     name = (model_name or "").strip()
+    if name in OPENROUTER_BARE_ROUTER_SLUGS:
+        return f"openrouter/openrouter/{name}"
     if name in OPENROUTER_ROUTER_SLUGS:
         return f"openrouter/{name}"
     return name
+
+
+def is_free_openrouter_model(model_name: str | None) -> bool:
+    """Return True when an OpenRouter model id targets a free tier or the free router."""
+    name = (model_name or "").strip().lower()
+    if not name:
+        return False
+    if ":free" in name:
+        return True
+    stripped = name
+    while stripped.startswith("openrouter/"):
+        stripped = stripped[len("openrouter/"):]
+    return stripped == "free"
+
 
 _OPENROUTER_LLM_CACHE: dict = {"timestamp": 0, "data": []}
 _OPENROUTER_EMBED_CACHE: dict = {"timestamp": 0, "data": []}
@@ -935,8 +956,8 @@ def is_model_vision_capable(
 
         if catalog_entry is not None:
             arch = catalog_entry.get("architecture") if isinstance(catalog_entry.get("architecture"), dict) else {}
-            input_modalities = catalog_entry.get("input_modalities") or arch.get("input_modalities")
-            modality = catalog_entry.get("modality") or arch.get("modality")
+            input_modalities = arch.get("input_modalities") or catalog_entry.get("input_modalities")
+            modality = arch.get("modality") or catalog_entry.get("modality")
 
             has_image = False
             if isinstance(input_modalities, (list, tuple, set)):
@@ -1002,6 +1023,15 @@ def is_model_vision_capable(
         except Exception as e:
             logger.debug("Failed querying Ollama for vision capability: %s", e)
 
+    # Known OpenRouter routers dispatch among upstream models (including
+    # multimodal ones); treat them as vision-capable on a cold catalog cache.
+    if is_openrouter:
+        router_slug = bare_model
+        while router_slug.startswith("openrouter/"):
+            router_slug = router_slug[len("openrouter/"):]
+        if f"openrouter/{router_slug}" in OPENROUTER_ROUTER_SLUGS:
+            return True
+
     # Tier 2: Structural vision indicators (affixes, keywords, tags)
     if any(kw in clean_model for kw in ("vision", "multimodal", "vlm")):
         return True
@@ -1015,6 +1045,7 @@ def is_model_vision_capable(
     multimodal_family_patterns = (
         r"gemini",                                      # All Google Gemini models
         r"claude-.*(?:[3-9]|\d{2,})",                   # Anthropic Claude 3, 4, 5, 6 and beyond
+        r"claude-(?:sonnet|opus|haiku)-latest",         # Anthropic latest-generation aliases
         r"gpt-(?:[4-9]|\d{2,})",                        # OpenAI GPT-4, 4o, 4.5, 5, 6 and all subsequent generations
         r"(?:^|/)(?:o[1-9]|o\d{2,})(?!-mini)(?:[-_:]|$)", # OpenAI multimodal o-series (o1, o3, o4, o6...)
         r"(?:^|[/_-])glm-.*(?:flash|v\b)",              # GLM vision models (glm-5.3-flash, glm-4.5v, glm-5v-turbo, etc.)
