@@ -115,6 +115,31 @@ def test_generate_summary_model_override():
             assert mock_comp.call_args[1]["model"] == "openrouter/openai/gpt-4o-mini"
 
 
+def test_generate_summary_router_model_qualified_before_call():
+    sample_text = "This paper presents a novel distributed architecture for high-throughput stream processing."
+
+    mock_resp = MagicMock()
+    mock_resp.choices = [
+        MagicMock(
+            message=MagicMock(
+                content="This paper introduces a distributed streaming architecture achieving 10x throughput improvements over prior baselines."
+            )
+        )
+    ]
+
+    for model, expected in (
+        ("openrouter/free", "openrouter/openrouter/free"),
+        ("openrouter/openrouter/free", "openrouter/openrouter/free"),
+        ("openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/nvidia/nemotron-3.5-lightning:free"),
+    ):
+        with patch("zocrates.rag.summary_generator.litellm.completion", return_value=mock_resp) as mock_comp:
+            with patch("zocrates.rag.summary_generator.get_secure_api_key", return_value="sk-or-testkey"):
+                with patch("zocrates.rag.summary_generator.load_zocrates_config", return_value={}):
+                    summary, source = generate_summary(sample_text, title="Distributed Streaming", model=model)
+                    assert source == "generated"
+                    assert mock_comp.call_args[1]["model"] == expected
+
+
 def test_generate_summary_openrouter_failure_falls_back_to_extractive():
     sample_text = """## Abstract
 This study investigates quantum error correction in topological surface codes under realistic noise models. We present a scalable decoding algorithm that reduces logical error rates by an order of magnitude.

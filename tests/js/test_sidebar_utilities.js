@@ -319,6 +319,83 @@ async function runTests() {
     sidebar.setOnboardingStage("ready");
   });
 
+  test("Bootstrap card shows plugin version for fresh setup and update version transition", () => {
+    sidebar.setOnboardingStage("configure");
+    global.Zotero.Zocrates.version = "1.2.3";
+    const existing = global.document.getElementById("bootstrap-progress-card");
+    if (existing) existing.remove();
+
+    sidebar.handleBootstrapProgressEvent({
+      state: "active",
+      stepKey: "preparing",
+      detail: { state: "active" },
+    });
+    let card = global.document.getElementById("bootstrap-progress-card");
+    assert.ok(card !== null, "Fresh provisioning card must be created");
+    assert.strictEqual(card.querySelector("#bootstrap-card-title").textContent, "Setting up Zocrates AI Engine…");
+    assert.strictEqual(card.querySelector("#bootstrap-card-version").textContent, "Zocrates v1.2.3");
+    const releaseLink = card.querySelector("#bootstrap-card-release-link");
+    assert.ok(releaseLink !== null, "Release notes link must be present");
+    assert.strictEqual(releaseLink.textContent, "View release notes");
+    assert.strictEqual(releaseLink.href, "https://github.com/alexplaka/Zocrates/releases/tag/v1.2.3");
+    assert.strictEqual(releaseLink.getAttribute("target"), "_blank");
+    card.remove();
+
+    sidebar.handleBootstrapProgressEvent({
+      state: "active",
+      stepKey: "engine",
+      detail: { state: "active", upgrading: true, from: "1.0.0", to: "1.2.3" },
+    });
+    card = global.document.getElementById("bootstrap-progress-card");
+    assert.ok(card !== null, "Upgrade card must be created");
+    assert.strictEqual(card.querySelector("#bootstrap-card-title").textContent, "Updating Zocrates AI Engine…");
+    assert.strictEqual(card.querySelector("#bootstrap-card-version").textContent, "Updating v1.0.0 → v1.2.3");
+    assert.strictEqual(
+      card.querySelector("#bootstrap-card-release-link").href,
+      "https://github.com/alexplaka/Zocrates/releases/tag/v1.2.3",
+      "Release link must target the installed/updated version tag"
+    );
+
+    // Subsequent bootstrap events without the upgrading flag must keep the update label.
+    sidebar.handleBootstrapProgressEvent({
+      state: "active",
+      stepKey: "starting",
+      detail: { state: "active", isProvisioning: false },
+    });
+    assert.strictEqual(card.querySelector("#bootstrap-card-title").textContent, "Updating Zocrates AI Engine…");
+    assert.strictEqual(card.querySelector("#bootstrap-card-version").textContent, "Updating v1.0.0 → v1.2.3");
+
+    card.remove();
+    sidebar.setOnboardingStage("ready");
+  });
+
+  test("Bootstrap card exposes a secondary Star on GitHub link", () => {
+    sidebar.setOnboardingStage("configure");
+    const existing = global.document.getElementById("bootstrap-progress-card");
+    if (existing) existing.remove();
+
+    sidebar.handleBootstrapProgressEvent({
+      state: "active",
+      stepKey: "preparing",
+      detail: { state: "active" },
+    });
+
+    const card = global.document.getElementById("bootstrap-progress-card");
+    assert.ok(card !== null, "Bootstrap card must be created");
+    const starLink = card.querySelector("#bootstrap-card-star-link");
+    assert.ok(starLink !== null, "Star on GitHub link must be present in the release card");
+    assert.strictEqual(starLink.textContent, "⭐ Star on GitHub");
+    assert.strictEqual(starLink.href, "https://github.com/alexplaka/Zocrates");
+    assert.strictEqual(starLink.getAttribute("target"), "_blank");
+    assert.strictEqual(starLink.getAttribute("rel"), "noopener noreferrer");
+    assert.ok(
+      starLink.className.includes("bootstrap-card-star-link"),
+      "Star link must carry the secondary link style class"
+    );
+    card.remove();
+    sidebar.setOnboardingStage("ready");
+  });
+
   test("An 'error' event always creates the error card with Retry button", () => {
     const existing = global.document.getElementById("bootstrap-progress-card");
     if (existing) existing.remove();
@@ -334,6 +411,37 @@ async function runTests() {
     const retryBtn = card.querySelector(".bootstrap-retry-btn");
     assert.ok(retryBtn !== null, "Retry button must be present in error card");
     if (card) card.remove();
+  });
+
+  test("Diagnostics menu exposes a wired Star on GitHub item", () => {
+    const fs = require("fs");
+    const path = require("path");
+    const html = fs.readFileSync(
+      path.join(__dirname, "../../zotero-plugin/addon/sidebar.html"),
+      "utf8"
+    );
+    assert.ok(
+      /<button id="about-star-github-btn" class="dropdown-item">⭐ Star on GitHub<\/button>/.test(html),
+      "sidebar.html must declare the ⭐ Star on GitHub dropdown item"
+    );
+
+    const zot = sidebar.getZotero();
+    const origLaunch = zot ? zot.launchURL : null;
+    let launchedUrl = null;
+    if (zot) {
+      zot.launchURL = (url) => {
+        launchedUrl = url;
+      };
+    }
+
+    try {
+      const starBtn = global.document.getElementById("about-star-github-btn");
+      assert.ok(starBtn !== null, "Star on GitHub menu button must exist");
+      starBtn.dispatchEvent("click");
+      assert.strictEqual(launchedUrl, "https://github.com/alexplaka/Zocrates");
+    } finally {
+      if (zot) zot.launchURL = origLaunch;
+    }
   });
 
   test("setActiveSessionId persists the session ID to extensions.zocrates.last_active_session_id", () => {

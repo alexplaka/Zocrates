@@ -37,7 +37,7 @@ def test_openrouter_embedding_path_suppresses_litellm_debug_info(monkeypatch):
         patch("litellm.embedding", return_value=mock_response),
     ):
         embedder = OpenRouterEmbedder(
-            model_name="openrouter/nvidia/nemotron-3-embed-1b:free",
+            model_name="openrouter/nvidia/nemotron-3.5-embed-1b:free",
             dimension=3,
             api_key="dummy_key",
         )

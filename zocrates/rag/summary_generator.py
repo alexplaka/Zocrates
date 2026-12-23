@@ -231,6 +231,10 @@ def generate_summary(
     )
     if not resolved_model.startswith("openrouter/") and not resolved_model.startswith(("ollama/", "ollama_chat/")):
         resolved_model = f"openrouter/{resolved_model}"
+    if resolved_model.startswith("openrouter/"):
+        from zocrates.llm import qualify_openrouter_router_model
+
+        resolved_model = qualify_openrouter_router_model(resolved_model)
 
     is_local = resolved_model.startswith(("ollama/", "ollama_chat/"))
 

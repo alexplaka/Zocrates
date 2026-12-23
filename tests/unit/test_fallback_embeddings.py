@@ -48,7 +48,7 @@ def test_openrouter_embedder_sanitizes_data_image_uris():
         patch("litellm.embedding") as mock_embedding,
     ):
         mock_embedding.return_value = MagicMock(data=[{"embedding": [0.1, 0.2]}, {"embedding": [0.3, 0.4]}])
-        embedder = OpenRouterEmbedder(model_name="openrouter/nvidia/nemotron-3-embed-1b:free", dimension=2)
+        embedder = OpenRouterEmbedder(model_name="openrouter/nvidia/nemotron-3.5-embed-1b:free", dimension=2)
 
         input_texts = [
             "Research summary with [![Logo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA)](https://example.com)",

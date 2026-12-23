@@ -168,6 +168,7 @@ const aboutInfoBtn = document.getElementById("about-info-btn");
 const aboutReportIssueBtn = document.getElementById("about-report-issue-btn");
 const aboutDiscussionsBtn = document.getElementById("about-discussions-btn");
 const aboutOpenDocsBtn = document.getElementById("about-open-docs-btn");
+const aboutStarGithubBtn = document.getElementById("about-star-github-btn");
 const aboutOpenLogBtn = document.getElementById("about-open-log-btn");
 
 const AGENT_DISPLAY_NAMES = {
@@ -2149,12 +2150,58 @@ function removeBootstrapProgressCard() {
   sendBtn.title = "Send Message (Ctrl/Cmd + Enter)";
 }
 
+function getBootstrapPluginVersion() {
+  try {
+    const zot = resolveZotero();
+    if (zot && zot.Zocrates && zot.Zocrates.version) {
+      return String(zot.Zocrates.version);
+    }
+  } catch (e) {}
+  return _cachedExtensionVersion ? String(_cachedExtensionVersion) : "";
+}
+
 function applyBootstrapProgressStateToCard(evt) {
   const isError = evt && evt.state === "error";
   const stepIndex = evt && evt.stepKey ? BOOTSTRAP_STEP_KEYS.indexOf(evt.stepKey) : -1;
   const failedIndex = isError && evt.detail && evt.detail.failedStep
     ? Math.min(BOOTSTRAP_STEP_KEYS.indexOf(evt.detail.failedStep), 2)
     : -1;
+
+  const card = document.getElementById("bootstrap-progress-card");
+  const upgradeEvent = evt && evt.detail && evt.detail.upgrading;
+  if (card && upgradeEvent) {
+    card.dataset.upgrading = "true";
+    if (evt.detail.from) card.dataset.upgradeFrom = String(evt.detail.from);
+    if (evt.detail.to) card.dataset.upgradeTo = String(evt.detail.to);
+  }
+  if (card && !isError) {
+    const isUpgrade = card.dataset.upgrading === "true";
+    const titleEl = document.getElementById("bootstrap-card-title");
+    if (titleEl) {
+      titleEl.textContent = isUpgrade
+        ? "Updating Zocrates AI Engine…"
+        : "Setting up Zocrates AI Engine…";
+    }
+    const versionEl = document.getElementById("bootstrap-card-version");
+    const toVersion = card.dataset.upgradeTo || (evt && evt.detail && evt.detail.to) || getBootstrapPluginVersion();
+    const fromVersion = card.dataset.upgradeFrom || (evt && evt.detail && evt.detail.from) || "";
+    if (versionEl) {
+      if (isUpgrade) {
+        versionEl.textContent = fromVersion
+          ? `Updating v${fromVersion} → v${toVersion || "?"}`
+          : `Updating to v${toVersion || "?"}`;
+      } else {
+        versionEl.textContent = toVersion ? `Zocrates v${toVersion}` : "";
+      }
+    }
+    const releaseLink = document.getElementById("bootstrap-card-release-link");
+    if (releaseLink) {
+      const rawTag = String(toVersion || "").trim().replace(/^v/i, "");
+      releaseLink.href = rawTag
+        ? `https://github.com/alexplaka/Zocrates/releases/tag/v${rawTag}`
+        : "https://github.com/alexplaka/Zocrates/releases";
+    }
+  }
 
   if (!isError) {
     if (vcRedistCheckTimer) {
@@ -2252,6 +2299,7 @@ function applyBootstrapProgressStateToCard(evt) {
           link.setAttribute("class", "onboarding-link");
           link.target = "_blank";
           link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
           link.textContent = "Microsoft Visual C++ Redistributable Documentation & Downloads ↗";
           linkWrap.appendChild(link);
 
@@ -2367,6 +2415,7 @@ function applyBootstrapProgressStateToCard(evt) {
           link.setAttribute("class", "onboarding-link");
           link.target = "_blank";
           link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
           link.textContent = "Astral uv Installation Documentation ↗";
           linkWrap.appendChild(link);
 
@@ -2459,8 +2508,38 @@ function renderOrUpdateBootstrapProgressCard(evt) {
 
     const title = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
     title.className = "bootstrap-card-title";
+    title.id = "bootstrap-card-title";
     title.textContent = "Setting up Zocrates AI Engine…";
     card.appendChild(title);
+
+    const versionLine = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    versionLine.className = "bootstrap-card-version";
+    versionLine.id = "bootstrap-card-version";
+    card.appendChild(versionLine);
+
+    const linksRow = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    linksRow.className = "bootstrap-card-links";
+    card.appendChild(linksRow);
+
+    const releaseLink = document.createElementNS("http://www.w3.org/1999/xhtml", "a");
+    releaseLink.className = "bootstrap-card-release-link";
+    releaseLink.id = "bootstrap-card-release-link";
+    releaseLink.textContent = "View release notes";
+    releaseLink.href = "https://github.com/alexplaka/Zocrates/releases";
+    releaseLink.target = "_blank";
+    releaseLink.setAttribute("target", "_blank");
+    releaseLink.setAttribute("rel", "noopener noreferrer");
+    linksRow.appendChild(releaseLink);
+
+    const starLink = document.createElementNS("http://www.w3.org/1999/xhtml", "a");
+    starLink.className = "bootstrap-card-release-link bootstrap-card-star-link";
+    starLink.id = "bootstrap-card-star-link";
+    starLink.textContent = "⭐ Star on GitHub";
+    starLink.href = "https://github.com/alexplaka/Zocrates";
+    starLink.target = "_blank";
+    starLink.setAttribute("target", "_blank");
+    starLink.setAttribute("rel", "noopener noreferrer");
+    linksRow.appendChild(starLink);
 
     const bar = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
     bar.className = "bootstrap-progress-bar";
@@ -2934,12 +3013,12 @@ const ONBOARDING_PRESETS = {
     description: "Best research quality, zero data retention on conversion; uses paid OpenRouter models.",
     fields: {
       provider: "openrouter_llm",
-      model: "openrouter/~z-ai/glm-flash-latest",
-      synthesisModel: "openrouter/google/gemini-3.8-flash",
+      model: "openrouter/~anthropic/claude-sonnet-latest",
+      synthesisModel: "openrouter/~google/gemini-neon-latest",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/mongodb/voyage-4",
       vlmChoice: "openrouter",
-      vlmModel: "openrouter/deepseek/deepseek-v4.1-flash",
+      vlmModel: "openrouter/~deepseek/deepseek-flash-latest",
       vlmBackupModel: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       vlmMaxImagesPerDoc: 100,
     },
@@ -2947,9 +3026,9 @@ const ONBOARDING_PRESETS = {
       override_agent_models: {
         coordinator: { model: null, thinking_level: "medium" },
         library_search: { model: null, thinking_level: "low" },
-        library_synthesizer: { model: "openrouter/google/gemini-3.8-flash", thinking_level: "high" },
+        library_synthesizer: { model: "openrouter/~google/gemini-neon-latest", thinking_level: "high" },
         online_search: { model: null, thinking_level: "low" },
-        online_synthesizer: { model: "openrouter/google/gemini-3.8-flash", thinking_level: "high" },
+        online_synthesizer: { model: "openrouter/~google/gemini-neon-latest", thinking_level: "high" },
       },
       reranker_model: "qwen/qwen3-reranker-8b",
       citation_verification_provider: "openrouter",
@@ -2967,12 +3046,12 @@ const ONBOARDING_PRESETS = {
     warning: true,
     fields: {
       provider: "openrouter_llm",
-      model: "nvidia/nemotron-3.5-lightning:free",
-      synthesisModel: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-      embedMode: "cloud",
-      cloudEmbeddingModel: "openrouter/nvidia/nemotron-3-embed-1b:free",
+      model: "openrouter/free",
+      synthesisModel: "",
+      embedMode: "local",
+      cloudEmbeddingModel: "",
       vlmChoice: "openrouter",
-      vlmModel: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      vlmModel: "openrouter/free",
       vlmBackupModel: "openrouter/nvidia/nemotron-3.5-super-vl:free",
       vlmMaxImagesPerDoc: 3,
     },
@@ -2980,14 +3059,14 @@ const ONBOARDING_PRESETS = {
       override_agent_models: {
         coordinator: { model: null, thinking_level: "medium" },
         library_search: { model: null, thinking_level: "low" },
-        library_synthesizer: { model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", thinking_level: "high" },
+        library_synthesizer: { model: null, thinking_level: "high" },
         online_search: { model: null, thinking_level: "low" },
-        online_synthesizer: { model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", thinking_level: "high" },
+        online_synthesizer: { model: null, thinking_level: "high" },
       },
-      citation_verification_provider: "local_laya",
-      citation_verification_model: "laya",
-      citation_verification_enabled: false,
-      reranker_model: "nvidia/llama-nemotron-rerank-vl-1b-v2:free",
+      citation_verification_provider: "openrouter",
+      citation_verification_model: "~perplexity/pplx-decider-flash-latest:free",
+      citation_verification_enabled: true,
+      reranker_model: "nvidia/nemotron-3.5-rerank-8b:free",
       enable_predictive_ghost_input: false,
       enable_adaptive_compaction: false,
     },
@@ -3254,19 +3333,17 @@ function renderOnboardingWizardCard() {
       if (!val || val === "gemma4:12b") {
         if (w.modelInput) {
           if (w.activePresetKey === "free") {
-            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "nvidia/nemotron-3.5-lightning:free";
+            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "openrouter/free";
           } else {
-            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~z-ai/glm-flash-latest";
+            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~anthropic/claude-sonnet-latest";
           }
         }
       }
       if (w.synthesisModelInput && typeof w.synthesisModelInput.value === "string") {
         const sVal = w.synthesisModelInput.value.trim();
-        if (!sVal) {
-          if (w.activePresetKey === "free") {
-            w.synthesisModelInput.value = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
-          } else if (w.activePresetKey === "recommended" || !w.activePresetKey) {
-            w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
+        if (!sVal && w.activePresetKey !== "free") {
+          if (w.activePresetKey === "recommended" || !w.activePresetKey) {
+            w.synthesisModelInput.value = "openrouter/~google/gemini-neon-latest";
           }
         }
       }
@@ -3281,24 +3358,39 @@ function renderOnboardingWizardCard() {
     "Model slug sent to the provider (OpenRouter presets use openrouter-prefixed slugs; local providers take their own model names).");
   const modelInput = el(modelField, "input", "onboarding-input");
   modelInput.type = "text";
-  modelInput.placeholder = "openrouter/~z-ai/glm-flash-latest";
+  modelInput.placeholder = "openrouter/~anthropic/claude-sonnet-latest";
   w.modelInput = modelInput;
 
   const synthField = labeledField(aiSection, "Synthesis model (optional)");
   const synthHelper = el(synthField, "div", "onboarding-helper");
   synthHelper.appendChild(document.createTextNode(
-    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. If left blank, inherits the main model. Check the "
+    "A high-performance reasoning model is recommended to evaluate retrieved evidence and synthesize findings. We recommend selecting a model with a low "
+  ));
+  const hallucinationLink = el(synthHelper, "a", "onboarding-link", "hallucination rate");
+  hallucinationLink.href = "https://artificialanalysis.ai/evaluations/omniscience#aa-omniscience-hallucination-rate";
+  hallucinationLink.target = "_blank";
+  hallucinationLink.setAttribute("target", "_blank");
+  hallucinationLink.setAttribute("rel", "noopener noreferrer");
+  synthHelper.appendChild(document.createTextNode(
+    ". Check the "
   ));
   const gpqaLink = el(synthHelper, "a", "onboarding-link", "OpenRouter GPQA Diamond");
   gpqaLink.href = "https://openrouter.ai/benchmarks/gpqa-diamond";
   gpqaLink.target = "_blank";
   gpqaLink.setAttribute("target", "_blank");
+  gpqaLink.setAttribute("rel", "noopener noreferrer");
+  synthHelper.appendChild(document.createTextNode(" and "));
+  const omniscienceLink = el(synthHelper, "a", "onboarding-link", "Artificial Analysis Omniscience");
+  omniscienceLink.href = "https://artificialanalysis.ai/evaluations/omniscience";
+  omniscienceLink.target = "_blank";
+  omniscienceLink.setAttribute("target", "_blank");
+  omniscienceLink.setAttribute("rel", "noopener noreferrer");
   synthHelper.appendChild(document.createTextNode(
-    " benchmark for top-ranking knowledge-based reasoning models."
+    " benchmarks for top-ranking knowledge-based reasoning models. If left blank, inherits the main model."
   ));
   const synthInput = el(synthField, "input", "onboarding-input");
   synthInput.type = "text";
-  synthInput.placeholder = "openrouter/google/gemini-3.8-flash";
+  synthInput.placeholder = "openrouter/~google/gemini-neon-latest";
   w.synthesisModelInput = synthInput;
 
   const baseUrlRow = labeledField(aiSection, "Base URL (optional)",
@@ -3319,6 +3411,8 @@ function renderOnboardingWizardCard() {
   const openrouterLink = el(keyHelper, "a", "onboarding-link", "https://openrouter.ai/");
   openrouterLink.href = "https://openrouter.ai/";
   openrouterLink.target = "_blank";
+  openrouterLink.setAttribute("target", "_blank");
+  openrouterLink.setAttribute("rel", "noopener noreferrer");
   keyHelper.appendChild(document.createTextNode(" and create an API key."));
   const keyInput = el(keyField, "input", "onboarding-input");
   keyInput.type = "password";
@@ -3357,7 +3451,6 @@ function renderOnboardingWizardCard() {
   cloudModelInput.placeholder = "openrouter/mongodb/voyage-4";
   w.cloudEmbeddingRow = cloudRow;
   w.cloudEmbeddingModel = cloudModelInput;
-  w.dimensionLine = el(embSection, "div", "onboarding-hardware-line");
   const syncEmbedModeUi = () => {
     cloudRow.style.display = embedCloud.checked ? "flex" : "none";
   };
@@ -3391,7 +3484,7 @@ function renderOnboardingWizardCard() {
   vlmOllama.value = "ollama";
   vlmOlLabel.appendChild(document.createTextNode(" Ollama vision model"));
   const vlmModelRow = labeledField(vlmSection, "Vision model",
-    "OpenRouter slug (e.g. openrouter/deepseek/deepseek-v4.1-flash) or your Ollama vision model name.");
+    "OpenRouter slug (e.g. openrouter/~deepseek/deepseek-flash-latest) or your Ollama vision model name.");
   const vlmModelInput = el(vlmModelRow, "input", "onboarding-input");
   vlmModelInput.type = "text";
   w.vlmModelRow = vlmModelRow;
@@ -3530,24 +3623,22 @@ function syncOnboardingAiEngineUi(w) {
     if (w.baseUrlRow) w.baseUrlRow.style.display = "none";
     if (w.modelInput) {
       if (w.activePresetKey === "free") {
-        w.modelInput.placeholder = "nvidia/nemotron-3.5-lightning:free";
+        w.modelInput.placeholder = "openrouter/free";
       } else {
-        w.modelInput.placeholder = "openrouter/~z-ai/glm-flash-latest";
+        w.modelInput.placeholder = "openrouter/~anthropic/claude-sonnet-latest";
       }
     }
     if (w.synthesisModelInput) {
       const synthVal = typeof w.synthesisModelInput.value === "string" ? w.synthesisModelInput.value.trim() : "";
-      if (!synthVal) {
-        if (w.activePresetKey === "free") {
-          w.synthesisModelInput.value = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
-        } else if (w.activePresetKey === "recommended" || !w.activePresetKey) {
-          w.synthesisModelInput.value = "openrouter/google/gemini-3.8-flash";
+      if (!synthVal && w.activePresetKey !== "free") {
+        if (w.activePresetKey === "recommended" || !w.activePresetKey) {
+          w.synthesisModelInput.value = "openrouter/~google/gemini-neon-latest";
         }
       }
       if (w.activePresetKey === "free") {
-        w.synthesisModelInput.placeholder = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
+        w.synthesisModelInput.placeholder = "Leave blank to inherit main model";
       } else {
-        w.synthesisModelInput.placeholder = "openrouter/google/gemini-3.8-flash";
+        w.synthesisModelInput.placeholder = "openrouter/~google/gemini-neon-latest";
       }
     }
   }
@@ -3649,13 +3740,9 @@ async function loadOnboardingWizardDefaults(w) {
     if (!res.ok) return;
     const data = await res.json();
     const hw = data && data.hardware || {};
-    const emb = data && data.embedding_info || {};
     const hwBits = [];
     if (hw.ram_gb !== undefined) hwBits.push(`${Math.round(hw.ram_gb)} GB RAM`);
     if (hw.gpu_name) hwBits.push(hw.gpu_name);
-    if (w.dimensionLine) {
-      w.dimensionLine.textContent = `Active embedding: ${emb.active_model || emb.mode || "local"} · dimension ${emb.dimension != null ? emb.dimension : "(auto on first embed)"}`;
-    }
     if (w.hardwareLine) {
       w.hardwareLine.textContent = hwBits.length ? `Detected: ${hwBits.join(" \u00b7 ")}` : "Hardware detection unavailable.";
     }
@@ -3817,6 +3904,9 @@ async function finishOnboardingConfigure(skipIndexing = false) {
       body: JSON.stringify(payloads.llmConfig),
     });
     if (!llmRes.ok) throw new Error(`AI engine settings failed (${llmRes.status})`);
+    if (payloads.llmConfig && payloads.llmConfig.llm_model) {
+      updateDisplayedModelName(payloads.llmConfig.llm_model, payloads.llmConfig.llm_provider || null);
+    }
     if (status) setOnboardingStatus(status, "Switching embeddings\u2026");
     const ragRes = await fetch(`${BACKEND_URL}/rag/model`, {
       method: "POST",
@@ -12956,6 +13046,16 @@ if (aboutOpenDocsBtn) {
     hideAllFlyoutSubmenus();
 
     launchExternalUrl("https://alexplaka.github.io/Zocrates/docs/");
+  });
+}
+
+if (aboutStarGithubBtn) {
+  aboutStarGithubBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (moreActionsDropdown) moreActionsDropdown.classList.add("hidden");
+    hideAllFlyoutSubmenus();
+
+    launchExternalUrl("https://github.com/alexplaka/Zocrates");
   });
 }
 

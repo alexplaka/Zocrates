@@ -4,7 +4,7 @@ Embedding functions for the vector store.
 Supports two modes:
   - "local"   → Jina v5 (jina-embeddings-v5-text-nano), runs entirely offline.
   - "cloud"   → OpenRouter-hosted embedding models (e.g. voyage-4,
-                nemotron-3-embed-1b:free), requires an OpenRouter API key.
+                nemotron-3.5-embed-1b:free), requires an OpenRouter API key.
 """
 
 import os
@@ -372,8 +372,8 @@ class LocalEmbedder:
 
 KNOWN_EMBEDDING_DIMENSIONS: dict[str, int] = {
     "baai/bge-m3": 1024,
-    "nvidia/nemotron-3-embed-1b:free": 1024,
-    "nvidia/nemotron-3-embed-1b": 1024,
+    "nvidia/nemotron-3.5-embed-1b:free": 2048,
+    "nvidia/nemotron-3.5-embed-1b": 2048,
     "text-embedding-3-small": 1536,
     "text-embedding-3-large": 3072,
     "text-embedding-ada-002": 1536,
@@ -401,7 +401,7 @@ class OpenRouterEmbedder:
         """
         from zocrates.config import load_zocrates_config
         cfg = load_zocrates_config()
-        self._model_name = model_name or cfg.get("embedding_model", "openrouter/nvidia/nemotron-3-embed-1b:free")
+        self._model_name = model_name or cfg.get("embedding_model", "openrouter/nvidia/nemotron-3.5-embed-1b:free")
         if not self._model_name.startswith("openrouter/") and not self._model_name.startswith("openai/"):
             self._model_name = f"openrouter/{self._model_name}"
         self._dimension = dimension

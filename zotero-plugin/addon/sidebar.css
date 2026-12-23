@@ -4287,6 +4287,38 @@ details.considered-sources li {
   color: var(--text-main);
 }
 
+.bootstrap-card-version {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: -6px;
+}
+
+.bootstrap-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.bootstrap-card-release-link {
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.bootstrap-card-release-link:hover {
+  text-decoration: underline;
+}
+
+.bootstrap-card-star-link {
+  color: var(--text-muted);
+}
+
+.bootstrap-card-star-link:hover {
+  color: var(--accent);
+}
+
 .bootstrap-progress-bar {
   height: 6px;
   border-radius: 3px;

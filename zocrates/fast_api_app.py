@@ -2215,6 +2215,7 @@ async def cost_estimate(
         get_vlm_captioning_provider,
         get_vlm_max_images_per_doc,
     )
+    from zocrates.llm import is_free_openrouter_model
 
     merge_cross_page = get_datalab_merge_cross_page(syncer._zotero_data_dir)
     enable_vlm = get_enable_vlm_captioning(syncer._zotero_data_dir)
@@ -2225,7 +2226,7 @@ async def cost_estimate(
         vlm_prov = get_vlm_captioning_provider(syncer._zotero_data_dir)
         vlm_model = get_vlm_captioning_model(syncer._zotero_data_dir)
         vlm_local = get_vlm_captioning_local_model(syncer._zotero_data_dir)
-        is_free = (vlm_prov == "ollama") or (":free" in (vlm_model or "").lower())
+        is_free = (vlm_prov == "ollama") or is_free_openrouter_model(vlm_model)
         active_model = (vlm_local if vlm_prov == "ollama" and vlm_local else vlm_model) or "default"
         vlm_info.update({
             "provider": vlm_prov,
@@ -4778,6 +4779,7 @@ async def update_embedding_model(request: EmbeddingModelChangeRequest) -> dict:
 
     try:
         from zocrates.config import (
+            LOCAL_EMBEDDING_MODEL,
             get_collection_name,
             load_zocrates_config,
             save_zocrates_config,
@@ -4790,27 +4792,39 @@ async def update_embedding_model(request: EmbeddingModelChangeRequest) -> dict:
         if request.mode:
             config_updates["embedding_provider"] = request.mode
             os.environ["EMBEDDING_MODE"] = request.mode
-        if request.model_name:
-            config_updates["embedding_model"] = request.model_name
 
-        if mode == "local" and request.dimension is not None:
-            config_updates["embedding_dimension"] = 768
-        elif mode != "local" and request.dimension:
-            config_updates["embedding_dimension"] = request.dimension
-        elif request.model_name and request.dimension is None:
-            # Switch-time dimension resolution (Phase 7 Stage B): resolve the
-            # new slug's dimension from the known-dimensions registry so a
-            # model switch is correct from the first boot (no stale 768 from
-            # the previous model, no stray wrongly-dimensioned collection).
-            # Slugs absent from the registry fall back to first-embed
-            # auto-detection, which persists the real dimension.
-            from zocrates.rag.embeddings import KNOWN_EMBEDDING_DIMENSIONS
+        if mode == "local":
+            # Local embeddings always use the fixed Jina v5 nano model (768d).
+            # Persist both values so a cloud→local switch cannot leave a stale
+            # cloud model/dimension on disk (which falsely marks Preferences dirty).
+            config_updates["embedding_model"] = LOCAL_EMBEDDING_MODEL
+            config_updates["embedding_dimension"] = (
+                request.dimension if request.dimension is not None else 768
+            )
+        else:
+            if request.model_name:
+                config_updates["embedding_model"] = request.model_name
+            if request.dimension:
+                config_updates["embedding_dimension"] = request.dimension
+            elif request.model_name and request.dimension is None:
+                # Switch-time dimension resolution (Phase 7 Stage B): use the
+                # known-dimensions registry as a fast-path hint when available.
+                # For an unknown slug switching away from a previous model, clear
+                # the stale persisted dimension instead of carrying over the old
+                # model's dimension; the first embedding call auto-detects the
+                # real dimension and rebinds the collection.
+                from zocrates.rag.embeddings import KNOWN_EMBEDDING_DIMENSIONS
 
-            norm_name = request.model_name.removeprefix("openrouter/").removeprefix("openai/")
-            for known_key, known_dim in KNOWN_EMBEDDING_DIMENSIONS.items():
-                if norm_name == known_key or norm_name.endswith(known_key):
-                    config_updates["embedding_dimension"] = known_dim
-                    break
+                resolved_dim = None
+                norm_name = request.model_name.removeprefix("openrouter/").removeprefix("openai/")
+                for known_key, known_dim in KNOWN_EMBEDDING_DIMENSIONS.items():
+                    if norm_name == known_key or norm_name.endswith(known_key):
+                        resolved_dim = known_dim
+                        break
+                if resolved_dim is not None:
+                    config_updates["embedding_dimension"] = resolved_dim
+                elif request.model_name != cfg.get("embedding_model"):
+                    config_updates["embedding_dimension"] = None
         if request.cloud_api_key:
             config_updates["cloud_api_key"] = request.cloud_api_key
         if request.openrouter_api_key:

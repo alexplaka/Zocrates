@@ -41,7 +41,88 @@ def test_update_embedding_model_endpoint_local(mock_get_syncer, mock_art_svc, mo
         assert data["requested_model"] == "jinaai/jina-embeddings-v5-text-nano"
         assert data["dimension"] == 768
         assert data["force_cpu"] is True
-        mock_save.assert_called_once_with({"embedding_provider": "local"})
+        mock_save.assert_called_once_with({
+            "embedding_provider": "local",
+            "embedding_model": "jinaai/jina-embeddings-v5-text-nano",
+            "embedding_dimension": 768,
+        })
+
+
+@patch("zocrates.config.save_zocrates_config")
+@patch("zocrates.utils.services.get_session_service")
+@patch("zocrates.utils.services.get_artifact_service")
+@patch("zocrates.fast_api_app.get_syncer")
+def test_update_embedding_model_cloud_to_local_persists_local_defaults(
+    mock_get_syncer, mock_art_svc, mock_sess_svc, mock_save, monkeypatch
+):
+    """Cloud->local switch overwrites stale cloud model/dimension with local defaults."""
+    mock_syncer = MagicMock()
+    mock_get_syncer.return_value = mock_syncer
+    monkeypatch.setenv("EMBEDDING_MODE", "cloud")
+
+    cloud_cfg = {
+        "embedding_provider": "cloud",
+        "embedding_model": "openrouter/baai/bge-m3",
+        "embedding_dimension": 1024,
+    }
+    with patch("zocrates.config.load_zocrates_config", return_value=cloud_cfg), \
+         patch("zocrates.rag.embeddings.LocalEmbedder") as mock_local:
+        mock_embedder_instance = MagicMock()
+        mock_embedder_instance._model_name = "jinaai/jina-embeddings-v5-text-nano"
+        mock_embedder_instance.dimension = 768
+        mock_local.return_value = mock_embedder_instance
+
+        response = client.post("/rag/model", json={"mode": "local"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["active_model"] == "jinaai/jina-embeddings-v5-text-nano"
+    assert data["dimension"] == 768
+    mock_save.assert_called_once_with({
+        "embedding_provider": "local",
+        "embedding_model": "jinaai/jina-embeddings-v5-text-nano",
+        "embedding_dimension": 768,
+    })
+
+
+@patch("zocrates.config.save_zocrates_config")
+@patch("zocrates.utils.services.get_session_service")
+@patch("zocrates.utils.services.get_artifact_service")
+@patch("zocrates.fast_api_app.get_syncer")
+def test_update_embedding_model_local_ignores_stale_model_name(
+    mock_get_syncer, mock_art_svc, mock_sess_svc, mock_save, monkeypatch
+):
+    """Local mode persists the fixed Jina model even when a stale cloud slug is sent."""
+    mock_syncer = MagicMock()
+    mock_get_syncer.return_value = mock_syncer
+    monkeypatch.setenv("EMBEDDING_MODE", "cloud")
+
+    cloud_cfg = {
+        "embedding_provider": "cloud",
+        "embedding_model": "openrouter/baai/bge-m3",
+        "embedding_dimension": 1024,
+    }
+    with patch("zocrates.config.load_zocrates_config", return_value=cloud_cfg), \
+         patch("zocrates.rag.embeddings.LocalEmbedder") as mock_local:
+        mock_embedder_instance = MagicMock()
+        mock_embedder_instance._model_name = "jinaai/jina-embeddings-v5-text-nano"
+        mock_embedder_instance.dimension = 768
+        mock_local.return_value = mock_embedder_instance
+
+        response = client.post(
+            "/rag/model",
+            json={"mode": "local", "model_name": "openrouter/baai/bge-m3"},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["active_model"] == "jinaai/jina-embeddings-v5-text-nano"
+    assert data["dimension"] == 768
+    mock_save.assert_called_once_with({
+        "embedding_provider": "local",
+        "embedding_model": "jinaai/jina-embeddings-v5-text-nano",
+        "embedding_dimension": 768,
+    })
 
 
 @patch("zocrates.config.save_zocrates_config")
@@ -483,18 +564,56 @@ def test_update_embedding_model_resolves_dimension_from_registry(
 
     with patch("zocrates.rag.embeddings.OpenRouterEmbedder") as mock_cloud:
         mock_embedder_instance = MagicMock()
-        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3-embed-1b:free"
+        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
+        mock_embedder_instance.dimension = 2048
+        mock_cloud.return_value = mock_embedder_instance
+
+        response = client.post(
+            "/rag/model",
+            json={"mode": "cloud", "model_name": "openrouter/nvidia/nemotron-3.5-embed-1b:free"},
+        )
+
+        assert response.status_code == 200
+        saved = mock_save.call_args[0][0]
+        assert saved["embedding_dimension"] == 2048
+
+
+@patch("zocrates.config.save_zocrates_config")
+@patch("zocrates.utils.services.get_session_service")
+@patch("zocrates.utils.services.get_artifact_service")
+@patch("zocrates.fast_api_app.get_syncer")
+def test_update_embedding_model_unknown_cloud_slug_clears_stale_dimension(
+    mock_get_syncer, mock_art_svc, mock_sess_svc, mock_save, monkeypatch
+):
+    """Switching to an unregistered cloud slug clears the previous model's dimension
+    so first-embed auto-detection resolves the new dimension instead of inheriting stale config."""
+    mock_syncer = MagicMock()
+    mock_get_syncer.return_value = mock_syncer
+    monkeypatch.setenv("EMBEDDING_MODE", "cloud")
+
+    previous_cfg = {
+        "embedding_provider": "cloud",
+        "embedding_model": "openrouter/nvidia/nemotron-3.5-embed-1b:free",
+        "embedding_dimension": 2048,
+    }
+    with patch("zocrates.config.load_zocrates_config", return_value=previous_cfg), \
+         patch("zocrates.rag.embeddings.OpenRouterEmbedder") as mock_cloud:
+        mock_embedder_instance = MagicMock()
+        mock_embedder_instance._model_name = "openrouter/new/embedding-model"
         mock_embedder_instance.dimension = 1024
         mock_cloud.return_value = mock_embedder_instance
 
         response = client.post(
             "/rag/model",
-            json={"mode": "cloud", "model_name": "openrouter/nvidia/nemotron-3-embed-1b:free"},
+            json={"mode": "cloud", "model_name": "openrouter/new/embedding-model"},
         )
 
-        assert response.status_code == 200
-        saved = mock_save.call_args[0][0]
-        assert saved["embedding_dimension"] == 1024
+    assert response.status_code == 200
+    mock_save.assert_called_once_with({
+        "embedding_provider": "cloud",
+        "embedding_model": "openrouter/new/embedding-model",
+        "embedding_dimension": None,
+    })
 
 
 @patch("zocrates.config.save_zocrates_config")
@@ -511,7 +630,7 @@ def test_update_embedding_model_explicit_dimension_wins_over_registry(
 
     with patch("zocrates.rag.embeddings.OpenRouterEmbedder") as mock_cloud:
         mock_embedder_instance = MagicMock()
-        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3-embed-1b:free"
+        mock_embedder_instance._model_name = "openrouter/nvidia/nemotron-3.5-embed-1b:free"
         mock_embedder_instance.dimension = 2048
         mock_cloud.return_value = mock_embedder_instance
 
@@ -519,11 +638,11 @@ def test_update_embedding_model_explicit_dimension_wins_over_registry(
             "/rag/model",
             json={
                 "mode": "cloud",
-                "model_name": "openrouter/nvidia/nemotron-3-embed-1b:free",
-                "dimension": 2048,
+                "model_name": "openrouter/nvidia/nemotron-3.5-embed-1b:free",
+                "dimension": 1536,
             },
         )
 
         assert response.status_code == 200
         saved = mock_save.call_args[0][0]
-        assert saved["embedding_dimension"] == 2048
+        assert saved["embedding_dimension"] == 1536

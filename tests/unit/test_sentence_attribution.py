@@ -192,6 +192,34 @@ class TestComputeSentenceAttribution:
             assert isinstance(res["cost_usd"], float)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("openrouter/free", "openrouter/openrouter/free"),
+            ("openrouter/openrouter/free", "openrouter/openrouter/free"),
+            ("openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter/nvidia/nemotron-3.5-lightning:free"),
+        ],
+    )
+    async def test_router_model_qualified_before_call(self, model, expected):
+        mock_choice = MagicMock()
+        mock_choice.message.content = '{"supporting_indices": [1], "unsupported_aspects": ""}'
+        mock_resp = MagicMock()
+        mock_resp.choices = [mock_choice]
+        mock_resp.usage = MagicMock(prompt_tokens=10, completion_tokens=5, total_tokens=15)
+
+        with patch("litellm.acompletion", new_callable=AsyncMock) as mock_llm:
+            mock_llm.return_value = mock_resp
+            res = await compute_sentence_attribution(
+                claim="Model achieves 95% accuracy.",
+                source_text="The proposed architecture achieves 95% accuracy on ImageNet.",
+                model=model,
+                api_key="test-key",
+            )
+            assert res["status"] == "ok"
+            assert mock_llm.call_args.kwargs["model"] == expected
+            assert res["model"] == expected
+
+    @pytest.mark.asyncio
     async def test_returns_usage_and_calculated_cost(self):
         mock_choice = MagicMock()
         mock_choice.message.content = '{"supporting_indices": [1], "unsupported_aspects": ""}'

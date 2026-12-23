@@ -313,6 +313,92 @@ def test_is_model_vision_capable_tier1_catalog_lookup(tmp_path):
         assert is_model_vision_capable("mem-vendor/mem-text") is False
 
 
+def test_is_model_vision_capable_catalog_architecture_precedence():
+    """Catalog architecture.* modalities override conflicting top-level descriptors."""
+    from unittest.mock import patch
+
+    mem_cache = {
+        "timestamp": 1234567890,
+        "data": [
+            {
+                # Top-level claims image, architecture says text-only -> text-only
+                "id": "conflict-vendor/arch-text-top-image",
+                "input_modalities": ["text", "image"],
+                "modality": "text+image->text",
+                "architecture": {
+                    "input_modalities": ["text"],
+                    "modality": "text->text",
+                },
+            },
+            {
+                # Top-level claims text-only, architecture says image -> vision
+                "id": "conflict-vendor/arch-image-top-text",
+                "input_modalities": ["text"],
+                "modality": "text->text",
+                "architecture": {
+                    "input_modalities": ["text", "image"],
+                    "modality": "text+image->text",
+                },
+            },
+            {
+                # Modality-only conflict: architecture wins both directions
+                "id": "conflict-vendor/arch-modality-text-top-image",
+                "modality": "text+image->text",
+                "architecture": {"modality": "text->text"},
+            },
+            {
+                "id": "conflict-vendor/arch-modality-image-top-text",
+                "modality": "text->text",
+                "architecture": {"modality": "text+image->text"},
+            },
+        ],
+    }
+    with patch("zocrates.llm._OPENROUTER_LLM_CACHE", mem_cache):
+        assert is_model_vision_capable("conflict-vendor/arch-text-top-image") is False
+        assert is_model_vision_capable("conflict-vendor/arch-image-top-text") is True
+        assert is_model_vision_capable("conflict-vendor/arch-modality-text-top-image") is False
+        assert is_model_vision_capable("conflict-vendor/arch-modality-image-top-text") is True
+
+
+def test_is_model_vision_capable_cold_cache_default_models(tmp_path):
+    """New default models are vision-capable via heuristics when caches are cold."""
+    from unittest.mock import patch
+
+    # 1. Empty memory cache + empty tmp_path disk cache (no llm_models.json)
+    with patch("zocrates.llm._OPENROUTER_LLM_CACHE", {"timestamp": 0, "data": []}):
+        assert is_model_vision_capable(
+            "openrouter/~anthropic/claude-sonnet-latest", zotero_data_dir=tmp_path
+        ) is True
+        assert is_model_vision_capable("openrouter/free", zotero_data_dir=tmp_path) is True
+        # Text-only models remain False on a cold cache.
+        assert is_model_vision_capable(
+            "openrouter/deepseek/deepseek-chat", zotero_data_dir=tmp_path
+        ) is False
+        assert is_model_vision_capable(
+            "openrouter/anthropic/claude-2.1", zotero_data_dir=tmp_path
+        ) is False
+
+    # 2. Catalog modality metadata stays authoritative even for these ids.
+    text_only_catalog = {
+        "timestamp": 1234567890,
+        "data": [
+            {
+                "id": "openrouter/~anthropic/claude-sonnet-latest",
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            },
+            {
+                "id": "openrouter/free",
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            },
+        ],
+    }
+    with patch("zocrates.llm._OPENROUTER_LLM_CACHE", text_only_catalog):
+        assert is_model_vision_capable(
+            "openrouter/~anthropic/claude-sonnet-latest", zotero_data_dir=tmp_path
+        ) is False
+        assert is_model_vision_capable("openrouter/free", zotero_data_dir=tmp_path) is False
+
+
 @pytest.mark.asyncio
 async def test_process_request_snippets_none_or_empty():
     """Verify empty or None snippets return empty structures."""
