@@ -1504,9 +1504,13 @@ async def test_full_sync_reconciles_standalone_note_once_via_refresh_sweep(
     refresh_reconciled: list[set[str] | None] = []
     original_refresh = syncer.refresh_note_bundles
 
-    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+    def _record_refresh(
+        cancel_check=None, *, reconciled_keys_out=None, changed_keys_out=None
+    ):
         result = original_refresh(
-            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+            cancel_check=cancel_check,
+            reconciled_keys_out=reconciled_keys_out,
+            changed_keys_out=changed_keys_out,
         )
         refresh_results.append(result)
         refresh_reconciled.append(
@@ -1519,9 +1523,16 @@ async def test_full_sync_reconciles_standalone_note_once_via_refresh_sweep(
     standalone_calls: list[str] = []
     original_standalone = syncer._ingest_standalone_note
 
-    async def _spy_standalone(note, force=False):
+    async def _spy_standalone(
+        note, force=False, *, evaluate_edges=True, changed_keys_out=None
+    ):
         standalone_calls.append(note.note_key)
-        return await original_standalone(note, force=force)
+        return await original_standalone(
+            note,
+            force=force,
+            evaluate_edges=evaluate_edges,
+            changed_keys_out=changed_keys_out,
+        )
 
     monkeypatch.setattr(syncer, "_ingest_standalone_note", _spy_standalone)
 
@@ -1605,6 +1616,68 @@ def test_refresh_note_bundles_reconciled_out_tracks_only_successful_notes(
     assert reconciled == {"GOOD_N", "EMPTY_N"}
 
 
+def test_refresh_note_bundles_changed_out_tracks_only_raw_processed(tmp_path: Path):
+    """Changed-key out set records raw processed notes only; cleared/skipped/errors excluded."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_note(sqlite_path, 10, "SKIP_N", "Skip Note", "<p>Stable skip phrase.</p>")
+    _add_note(sqlite_path, 11, "CLEAR_N", "Clear Note", "<p>Will be cleared phrase.</p>")
+    _add_note(sqlite_path, 12, "BAD_N", "Bad Note", "<p>Bad index phrase.</p>")
+    store.fail_ingest_for.add("BAD_N")
+
+    changed: set[str] = set()
+    res = syncer.refresh_note_bundles(changed_keys_out=changed)
+    assert res["indexed"] == 2
+    assert res["index_errored"] == 1
+    assert changed == {"SKIP_N", "CLEAR_N"}
+
+    # Second sweep: SKIP_N skipped, CLEAR_N raw cleared, EMPTY_N initially empty raw skipped.
+    _add_note(sqlite_path, 11, "CLEAR_N", "Clear Note", "<p></p>")
+    _add_note(sqlite_path, 13, "EMPTY_N", "Empty Note", "<p></p>")
+    changed2: set[str] = set()
+    res2 = syncer.refresh_note_bundles(changed_keys_out=changed2)
+    assert res2["cleared"] == 1
+    assert res2["index_errored"] == 1
+    assert changed2 == set()
+
+    # Bundle-repaired empty note with a title change still snapshot-skips; not recorded.
+    _add_note(sqlite_path, 13, "EMPTY_N", "Renamed Empty Note", "<p></p>")
+    changed3: set[str] = set()
+    res3 = syncer.refresh_note_bundles(changed_keys_out=changed3)
+    assert res3["index_skipped"] >= 1
+    assert changed3 == set()
+
+
+def test_refresh_note_bundles_changed_out_records_non_empty_title_reparent(
+    tmp_path: Path,
+):
+    """A non-empty note whose title/parent changed returns raw processed and is recorded."""
+    syncer, _, store, cache_dir, sqlite_path = _make_note_syncer(tmp_path, real_store=False)
+    _add_parent(sqlite_path, 1, "P1", "Parent One")
+    _add_parent(sqlite_path, 2, "P2", "Parent Two")
+    _add_note(
+        sqlite_path,
+        10,
+        "CHILD_NOTE",
+        "Child Note",
+        "<p>Child note phrase.</p>",
+        parent_item_id=1,
+    )
+    assert syncer.refresh_note_bundles()["indexed"] == 1
+
+    _add_note(
+        sqlite_path,
+        10,
+        "CHILD_NOTE",
+        "Renamed Child Note",
+        "<p>Child note phrase.</p>",
+        parent_item_id=2,
+    )
+    changed: set[str] = set()
+    res = syncer.refresh_note_bundles(changed_keys_out=changed)
+    assert res["indexed"] == 1
+    assert changed == {"CHILD_NOTE"}
+
+
 @pytest.mark.asyncio
 async def test_full_sync_cancellation_during_note_sweep_leaves_later_notes_untouched(
     tmp_path: Path, monkeypatch
@@ -1623,9 +1696,13 @@ async def test_full_sync_cancellation_during_note_sweep_leaves_later_notes_untou
     reconciled_sweeps: list[set[str] | None] = []
     original_refresh = syncer.refresh_note_bundles
 
-    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+    def _record_refresh(
+        cancel_check=None, *, reconciled_keys_out=None, changed_keys_out=None
+    ):
         result = original_refresh(
-            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+            cancel_check=cancel_check,
+            reconciled_keys_out=reconciled_keys_out,
+            changed_keys_out=changed_keys_out,
         )
         reconciled_sweeps.append(
             set(reconciled_keys_out) if reconciled_keys_out is not None else None
@@ -1816,9 +1893,13 @@ async def test_full_sync_retries_failed_sweep_standalone_note_without_double_gra
     sweep_results: list[dict] = []
     original_refresh = syncer.refresh_note_bundles
 
-    def _record_refresh(cancel_check=None, *, reconciled_keys_out=None):
+    def _record_refresh(
+        cancel_check=None, *, reconciled_keys_out=None, changed_keys_out=None
+    ):
         result = original_refresh(
-            cancel_check=cancel_check, reconciled_keys_out=reconciled_keys_out
+            cancel_check=cancel_check,
+            reconciled_keys_out=reconciled_keys_out,
+            changed_keys_out=changed_keys_out,
         )
         sweep_results.append(
             {
@@ -1834,10 +1915,15 @@ async def test_full_sync_retries_failed_sweep_standalone_note_without_double_gra
     standalone_calls: list[tuple[str, bool]] = []
     original_standalone = syncer._ingest_standalone_note
 
-    async def _spy_standalone(note, force=False, *, evaluate_edges=True):
+    async def _spy_standalone(
+        note, force=False, *, evaluate_edges=True, changed_keys_out=None
+    ):
         standalone_calls.append((note.note_key, evaluate_edges))
         return await original_standalone(
-            note, force=force, evaluate_edges=evaluate_edges
+            note,
+            force=force,
+            evaluate_edges=evaluate_edges,
+            changed_keys_out=changed_keys_out,
         )
 
     monkeypatch.setattr(syncer, "_ingest_standalone_note", _spy_standalone)
