@@ -2149,12 +2149,58 @@ function removeBootstrapProgressCard() {
   sendBtn.title = "Send Message (Ctrl/Cmd + Enter)";
 }
 
+function getBootstrapPluginVersion() {
+  try {
+    const zot = resolveZotero();
+    if (zot && zot.Zocrates && zot.Zocrates.version) {
+      return String(zot.Zocrates.version);
+    }
+  } catch (e) {}
+  return _cachedExtensionVersion ? String(_cachedExtensionVersion) : "";
+}
+
 function applyBootstrapProgressStateToCard(evt) {
   const isError = evt && evt.state === "error";
   const stepIndex = evt && evt.stepKey ? BOOTSTRAP_STEP_KEYS.indexOf(evt.stepKey) : -1;
   const failedIndex = isError && evt.detail && evt.detail.failedStep
     ? Math.min(BOOTSTRAP_STEP_KEYS.indexOf(evt.detail.failedStep), 2)
     : -1;
+
+  const card = document.getElementById("bootstrap-progress-card");
+  const upgradeEvent = evt && evt.detail && evt.detail.upgrading;
+  if (card && upgradeEvent) {
+    card.dataset.upgrading = "true";
+    if (evt.detail.from) card.dataset.upgradeFrom = String(evt.detail.from);
+    if (evt.detail.to) card.dataset.upgradeTo = String(evt.detail.to);
+  }
+  if (card && !isError) {
+    const isUpgrade = card.dataset.upgrading === "true";
+    const titleEl = document.getElementById("bootstrap-card-title");
+    if (titleEl) {
+      titleEl.textContent = isUpgrade
+        ? "Updating Zocrates AI Engine…"
+        : "Setting up Zocrates AI Engine…";
+    }
+    const versionEl = document.getElementById("bootstrap-card-version");
+    const toVersion = card.dataset.upgradeTo || (evt && evt.detail && evt.detail.to) || getBootstrapPluginVersion();
+    const fromVersion = card.dataset.upgradeFrom || (evt && evt.detail && evt.detail.from) || "";
+    if (versionEl) {
+      if (isUpgrade) {
+        versionEl.textContent = fromVersion
+          ? `Updating v${fromVersion} → v${toVersion || "?"}`
+          : `Updating to v${toVersion || "?"}`;
+      } else {
+        versionEl.textContent = toVersion ? `Zocrates v${toVersion}` : "";
+      }
+    }
+    const releaseLink = document.getElementById("bootstrap-card-release-link");
+    if (releaseLink) {
+      const rawTag = String(toVersion || "").trim().replace(/^v/i, "");
+      releaseLink.href = rawTag
+        ? `https://github.com/alexplaka/Zocrates/releases/tag/v${rawTag}`
+        : "https://github.com/alexplaka/Zocrates/releases";
+    }
+  }
 
   if (!isError) {
     if (vcRedistCheckTimer) {
@@ -2459,8 +2505,24 @@ function renderOrUpdateBootstrapProgressCard(evt) {
 
     const title = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
     title.className = "bootstrap-card-title";
+    title.id = "bootstrap-card-title";
     title.textContent = "Setting up Zocrates AI Engine…";
     card.appendChild(title);
+
+    const versionLine = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    versionLine.className = "bootstrap-card-version";
+    versionLine.id = "bootstrap-card-version";
+    card.appendChild(versionLine);
+
+    const releaseLink = document.createElementNS("http://www.w3.org/1999/xhtml", "a");
+    releaseLink.className = "bootstrap-card-release-link";
+    releaseLink.id = "bootstrap-card-release-link";
+    releaseLink.textContent = "View release notes";
+    releaseLink.href = "https://github.com/alexplaka/Zocrates/releases";
+    releaseLink.target = "_blank";
+    releaseLink.setAttribute("target", "_blank");
+    releaseLink.setAttribute("rel", "noopener noreferrer");
+    card.appendChild(releaseLink);
 
     const bar = document.createElementNS("http://www.w3.org/1999/xhtml", "div");
     bar.className = "bootstrap-progress-bar";

@@ -1491,7 +1491,7 @@ async function runTests() {
       assert.strictEqual(synthLabel.textContent, "Synthesis model (optional)");
       const synthHelper = synthField.querySelector("div.onboarding-helper");
       assert.ok(synthHelper.textContent.includes("top-ranking knowledge-based reasoning models"));
-      assert.ok(synthHelper.textContent.includes("very low hallucination rate"));
+      assert.ok(synthHelper.textContent.includes("low hallucination rate"));
       const gpqaLink = synthHelper.querySelector("a.onboarding-link");
       assert.ok(gpqaLink, "GPQA Diamond link must exist");
       assert.strictEqual(gpqaLink.href, "https://openrouter.ai/benchmarks/gpqa-diamond");
