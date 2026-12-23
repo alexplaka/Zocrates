@@ -265,6 +265,63 @@ class TestOpenRouterAndOllamaCaptioning:
         assert model_used == captioner.model
 
     @patch("litellm.completion")
+    def test_openrouter_router_slug_qualified_before_call(self, mock_completion, tmp_path):
+        mock_resp = MagicMock()
+        mock_resp.choices = [MagicMock(message=MagicMock(content="**Type**: Diagram"))]
+        mock_completion.return_value = mock_resp
+
+        captioner = VLMCaptioner(
+            openrouter_api_key="sk-test-key",
+            model="openrouter/free",
+            backup_model="openrouter/auto",
+        )
+        img_path = _create_test_image(tmp_path / "fig.png", width=300, height=300)
+
+        caption, model_used = captioner._caption_with_openrouter(img_path)
+        assert caption is not None
+        assert mock_completion.call_count == 1
+        assert mock_completion.call_args.kwargs.get("model") == "openrouter/openrouter/free"
+        assert model_used == "openrouter/openrouter/free"
+
+    @patch("litellm.completion")
+    def test_openrouter_router_backup_slug_qualified_after_primary_failure(self, mock_completion, tmp_path):
+        mock_success_resp = MagicMock()
+        mock_success_resp.choices = [MagicMock(message=MagicMock(content="**Type**: Diagram"))]
+        mock_completion.side_effect = [Exception("primary down"), mock_success_resp]
+
+        captioner = VLMCaptioner(
+            openrouter_api_key="sk-test-key",
+            model="openrouter/google/gemma-4-26b-a4b-it:free",
+            backup_model="openrouter/auto",
+        )
+        img_path = _create_test_image(tmp_path / "fig.png", width=300, height=300)
+
+        caption, model_used = captioner._caption_with_openrouter(img_path)
+        assert caption is not None
+        assert mock_completion.call_count == 2
+        sent_models = [call.kwargs.get("model") for call in mock_completion.call_args_list]
+        assert sent_models == ["openrouter/google/gemma-4-26b-a4b-it:free", "openrouter/openrouter/auto"]
+        assert model_used == "openrouter/openrouter/auto"
+
+    @patch("litellm.completion")
+    def test_openrouter_already_qualified_router_slug_not_double_prefixed(self, mock_completion, tmp_path):
+        mock_resp = MagicMock()
+        mock_resp.choices = [MagicMock(message=MagicMock(content="**Type**: Diagram"))]
+        mock_completion.return_value = mock_resp
+
+        captioner = VLMCaptioner(
+            openrouter_api_key="sk-test-key",
+            model="openrouter/openrouter/free",
+            backup_model="openrouter/auto",
+        )
+        img_path = _create_test_image(tmp_path / "fig.png", width=300, height=300)
+
+        caption, model_used = captioner._caption_with_openrouter(img_path)
+        assert caption is not None
+        assert mock_completion.call_args.kwargs.get("model") == "openrouter/openrouter/free"
+        assert model_used == "openrouter/openrouter/free"
+
+    @patch("litellm.completion")
     def test_openrouter_primary_failure_fallback_success(self, mock_completion, tmp_path):
         # First call (primary) raises Exception; second call (backup) succeeds
         mock_success_resp = MagicMock()

@@ -676,6 +676,209 @@ async function runTests() {
     assert.ok(badge.textContent.includes("401 Unauthorized"));
   });
 
+  // testLlmConnection must not substitute the openrouter/free router with a paid model
+  await testAsync("testLlmConnection: validates the selected openrouter/free router model verbatim", async () => {
+    resetSpies();
+    const testBtn = env.document.getElementById("llm-test-btn");
+    const llmSelect = env.document.getElementById("llm-model-select");
+    const providerSelect = env.document.getElementById("llm-provider-select");
+
+    providerSelect.value = "openrouter_llm";
+    llmSelect.value = "openrouter/free";
+
+    fetchHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "ok", message: "Connected!" }),
+      };
+    };
+
+    testBtn.dispatchEvent("click");
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.strictEqual(fetchCalls.length, 1);
+    assert.ok(fetchCalls[0].url.includes("/llm/test"));
+    const reqBody = JSON.parse(fetchCalls[0].options.body);
+    assert.strictEqual(
+      reqBody.llm_model,
+      "openrouter/free",
+      "Connection test must send the selected router model instead of substituting a paid model"
+    );
+  });
+
+  // Router catalog ids stay in their legacy unprefixed form and must not be aliased
+  await testAsync("router slug normalization: catalog router ids remain exact and unambiguous", async () => {
+    resetSpies();
+
+    const llmModelSelect = env.document.getElementById("llm-model-select");
+    const llmApplyBtn = env.document.getElementById("llm-apply-btn");
+    const notice = env.document.getElementById("llm-catalog-missing-notice");
+    llmModelSelect.innerHTML = "";
+
+    assert.strictEqual(
+      api.isModelInCatalog("openrouter/free", [{ id: "openrouter/free" }]),
+      true,
+      "Catalog router id must match itself"
+    );
+    assert.strictEqual(
+      api.isModelInCatalog("openrouter/openrouter/free", [{ id: "openrouter/free" }]),
+      false,
+      "Doubled-prefix router ids must not alias the legacy catalog id"
+    );
+    assert.strictEqual(
+      api.isModelInCatalog("openrouter/auto", [{ id: "openrouter/free" }]),
+      false,
+      "Unrelated router slug must still miss the catalog"
+    );
+
+    fetchHandler = async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/openrouter_models")) {
+        if (urlStr.includes("target_type=llm")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              status: "success",
+              models: [
+                {
+                  id: "openrouter/free",
+                  name: "Free Models Router",
+                  context_length: 200000,
+                  pricing: { prompt: "0", completion: "0" },
+                  is_free: true,
+                  architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ status: "success", models: [] }) };
+      }
+      if (urlStr.includes("/config")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            llm_provider: "openrouter_llm",
+            llm_model: "openrouter/free",
+            embedding_provider: "local",
+            citation_verification_enabled: false,
+            citation_verification_provider: "local_laya",
+            citation_verification_model: "laya",
+            has_openrouter_key: true,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+
+    await api.fetchLlmConfig();
+
+    assert.strictEqual(
+      llmModelSelect.value,
+      "openrouter/free",
+      "Catalog router id must be selected verbatim"
+    );
+    assert.strictEqual(
+      llmApplyBtn.disabled,
+      true,
+      "Saved router id matching the catalog must not mark the LLM card dirty"
+    );
+    assert.strictEqual(
+      notice.style.display,
+      "none",
+      "Matching router id must not raise the catalog-missing notice"
+    );
+  });
+
+  // VLM router models: legacy openrouter/* router ids stay clean against the catalog
+  await testAsync("VLM router models: legacy router primary/backup stay clean without catalog-missing notice", async () => {
+    resetSpies();
+
+    const vlmPrimary = env.document.getElementById("vlm-primary-model-select");
+    const vlmBackup = env.document.getElementById("vlm-backup-model-select");
+    const primaryDot = env.document.getElementById("vlm-primary-model-select-dirty-dot");
+    const backupDot = env.document.getElementById("vlm-backup-model-select-dirty-dot");
+    const notice = env.document.getElementById("vlm-catalog-missing-notice");
+
+    const routerModels = [
+      {
+        id: "openrouter/free",
+        name: "Free Models Router",
+        context_length: 200000,
+        pricing: { prompt: "0", completion: "0" },
+        is_free: true,
+        architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+      },
+      {
+        id: "openrouter/auto",
+        name: "Auto Router",
+        context_length: 200000,
+        pricing: { prompt: "-1", completion: "-1" },
+        is_free: false,
+        architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+      },
+    ];
+
+    fetchHandler = async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/openrouter_models?target_type=llm")) {
+        return { ok: true, status: 200, json: async () => ({ status: "success", models: routerModels }) };
+      }
+      if (urlStr.includes("/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            enable_vlm_captioning: true,
+            vlm_captioning_provider: "openrouter",
+            vlm_captioning_model: "openrouter/free",
+            vlm_captioning_backup_model: "openrouter/auto",
+            vlm_captioning_local_model: "",
+            vlm_max_images_per_doc: 100,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+
+    await api.fetchOpenRouterModels("llm", false, null);
+    await api.fetchStatus();
+
+    assert.strictEqual(vlmPrimary.value, "openrouter/free");
+    assert.strictEqual(vlmBackup.value, "openrouter/auto");
+    assert.strictEqual(primaryDot.style.display, "none", "VLM primary router must not be dirty");
+    assert.strictEqual(backupDot.style.display, "none", "VLM backup router must not be dirty");
+    api.updateCatalogMissingNotices();
+    assert.strictEqual(notice.style.display, "none", "VLM router ids present in catalog must not raise the notice");
+
+    // Restore the standard VLM defaults so later shared-state tests see the baseline.
+    fetchHandler = async (url) => {
+      if (String(url).includes("/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ok",
+            enable_vlm_captioning: true,
+            vlm_captioning_provider: "openrouter",
+            vlm_captioning_model: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            vlm_captioning_backup_model: "openrouter/qwen/qwen3.7-flash",
+            vlm_captioning_local_model: "",
+            vlm_max_images_per_doc: 100,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+    await api.fetchStatus();
+  });
+
   // Test 9c: testDatalabKeyBtn tests key and syncs via syncDatalabApiKey on success
   await testAsync("testDatalabKeyBtn: clicking test button dispatches to /converters/test-connection and syncs key on success", async () => {
     resetSpies();

@@ -2735,7 +2735,7 @@ function initZocratesPreferences() {
 
     const provider = llmProviderSelect ? llmProviderSelect.value : "openrouter_llm";
     let model = (provider === "openrouter_llm" ? (llmModelSelect ? llmModelSelect.value : "") : (llmModelCustomInput ? llmModelCustomInput.value : "")).trim();
-    if (!model || model === "free" || model === "openrouter/free") {
+    if (!model) {
       model = "google/gemini-3.8-flash";
     }
     const baseUrl = llmBaseUrlInput ? llmBaseUrlInput.value.trim() : null;

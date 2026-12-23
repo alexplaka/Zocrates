@@ -520,10 +520,10 @@ def test_update_embedding_model_explicit_dimension_wins_over_registry(
             json={
                 "mode": "cloud",
                 "model_name": "openrouter/nvidia/nemotron-3.5-embed-1b:free",
-                "dimension": 2048,
+                "dimension": 1536,
             },
         )
 
         assert response.status_code == 200
         saved = mock_save.call_args[0][0]
-        assert saved["embedding_dimension"] == 2048
+        assert saved["embedding_dimension"] == 1536

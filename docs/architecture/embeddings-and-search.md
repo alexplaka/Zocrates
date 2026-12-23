@@ -11,7 +11,7 @@ Zocrates supports two primary embedding modes configured in `zocrates.rag.config
 | Mode | Model | Description | Output Dimension |
 | :--- | :--- | :--- | :--- |
 | **`local`** *(Default)* | `jinaai/jina-embeddings-v5-text-nano` | Runs locally via Hugging Face `transformers` & `torch`. Fully offline. | **768** |
-| **`cloud`** | `nvidia/nemotron-3.5-embed-1b:free` (or any OpenRouter model) | Uses OpenRouter Cloud Embeddings API via `litellm.embedding`. Requires `OPENROUTER_API_KEY`. | Dynamic 4-tier offline resolution (e.g. **1024**, **1536**, **768**) |
+| **`cloud`** | `nvidia/nemotron-3.5-embed-1b:free` (or any OpenRouter model) | Uses OpenRouter Cloud Embeddings API via `litellm.embedding`. Requires `OPENROUTER_API_KEY`. | Dynamic 4-tier offline resolution (e.g. **2048**, **1536**, **768**) |
 
 ### 1.1. Zero-Network Dimension Resolution Hierarchy
 
@@ -30,7 +30,7 @@ To guarantee that application startup, CLI workflows, and testing never make blo
 ├────────────────────────────────────────────────────────────────────────┤
 │ Tier 3: Static Known Registry (KNOWN_EMBEDDING_DIMENSIONS)             │
 │   - Fast offline mapping for common models: BGE-M3 (1024d),            │
-│     Nemotron-1B (1024d), Jina v5 (768d), Gemini Embedding 2 (768d)    │
+│     Nemotron 3.5 Embed 1B (2048d), Jina v5 (768d)                       │
 ├────────────────────────────────────────────────────────────────────────┤
 │ Tier 4: Bundled Model Registry (litellm.model_cost)                    │
 │   - Offline dictionary of hundreds of models with "output_vector_size" │

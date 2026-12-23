@@ -369,9 +369,13 @@ class VLMCaptioner:
             },
         ]
 
-        models_to_try = [self.model]
-        if self.backup_model and self.backup_model != self.model:
-            models_to_try.append(self.backup_model)
+        from zocrates.llm import qualify_openrouter_router_model
+
+        primary_model = qualify_openrouter_router_model(self.model)
+        models_to_try = [primary_model]
+        backup_model = qualify_openrouter_router_model(self.backup_model)
+        if backup_model and backup_model != primary_model:
+            models_to_try.append(backup_model)
 
         for current_model in models_to_try:
             try:

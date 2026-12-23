@@ -201,7 +201,7 @@ graph TD
 
 * **`OpenRouterEmbedder`**: Wraps OpenRouter cloud embedding models via `litellm.embedding`.
 * **Dynamic Dimension Auto-Probing**: OpenRouter catalog metadata does not specify vector dimensionality. `OpenRouterEmbedder` detects `dimension = len(embeddings[0])` on the first call. If `.dimension` is accessed before model execution, it auto-probes the model with a single text token (`"test"`) to detect exact dimensionality.
-* **Sanitized Collection Naming**: ChromaDB vector store collections are dynamically named with the model slug and probed dimension (e.g. `zocrates_openrouter_nvidia_nemotron_3_embed_1b_free_1024d`), preventing dimension mismatch errors when users switch embedding models.
+* **Sanitized Collection Naming**: ChromaDB vector store collections are dynamically named with the model slug and probed dimension (e.g. `zocrates_openrouter_nvidia_nemotron_3_5_embed_1b_free_2048d`), preventing dimension mismatch errors when users switch embedding models.
 
 ---
 
@@ -359,7 +359,7 @@ Performs a test embedding call against the specified embedding model and provide
   ```json
   {
     "status": "ok",
-    "dimension": 1024,
-    "message": "Embedding connection test successful (dimension: 1024d)."
+    "dimension": 2048,
+    "message": "Embedding connection test successful (dimension: 2048d)."
   }
   ```

@@ -274,6 +274,10 @@ async def compute_sentence_attribution(
         from zocrates.config import get_sentence_attribution_model
 
         model = get_sentence_attribution_model()
+    if model.startswith("openrouter/"):
+        from zocrates.llm import qualify_openrouter_router_model
+
+        model = qualify_openrouter_router_model(model)
 
     is_local = any(model.startswith(p) for p in ("ollama/", "ollama_chat/", "vllm/", "local/")) or bool(base_url)
     if is_local and timeout == SENTENCE_ATTRIBUTION_TIMEOUT_SEC:

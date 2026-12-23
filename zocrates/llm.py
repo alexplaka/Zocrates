@@ -42,7 +42,34 @@ CACHE_TTL_SECONDS = 86400  # 24 hours default expiration
 # OpenRouter's `models` fallback array so failing requests fail over to another
 # free model instead of erroring out the turn. Update this slug when the free
 # catalog changes (keep it a bare `:free` OpenRouter slug to guarantee zero cost).
-OPENROUTER_FREE_FALLBACK_MODEL = "z-ai/glm-5.3:free"
+# particle-1 supports tool calling and every thinking effort used by agents
+# (max/xhigh/high/medium/low/minimal/none) without mandatory reasoning.
+OPENROUTER_FREE_FALLBACK_MODEL = "particle-ai/particle-1:free"
+
+# OpenRouter router slugs are the only OpenRouter model IDs whose own name starts
+# with "openrouter/". Stored/catalog ids arrive as the bare router slug (e.g.
+# "openrouter/free"), which LiteLLM would otherwise split into provider
+# "openrouter" + model "free". Qualify only these known router slugs with the
+# extra LiteLLM provider prefix; leave every other slug untouched.
+OPENROUTER_ROUTER_SLUGS: frozenset[str] = frozenset(
+    {
+        "openrouter/auto",
+        "openrouter/auto-code",
+        "openrouter/auto-beta",
+        "openrouter/fusion",
+        "openrouter/pareto-code",
+        "openrouter/free",
+        "openrouter/bodybuilder",
+    }
+)
+
+
+def qualify_openrouter_router_model(model_name: str) -> str:
+    """Prefix bare OpenRouter router slugs for LiteLLM; other ids are unchanged."""
+    name = (model_name or "").strip()
+    if name in OPENROUTER_ROUTER_SLUGS:
+        return f"openrouter/{name}"
+    return name
 
 _OPENROUTER_LLM_CACHE: dict = {"timestamp": 0, "data": []}
 _OPENROUTER_EMBED_CACHE: dict = {"timestamp": 0, "data": []}
@@ -193,6 +220,9 @@ def _resolve_model_name(model_slug: str, provider: str) -> str:
         return f"openai/{model_name}"
 
     elif provider in ("openrouter", "openrouter_llm"):
+        qualified_router = qualify_openrouter_router_model(model_name)
+        if qualified_router != model_name:
+            return qualified_router
         if model_name.startswith("openrouter/"):
             return model_name
         return f"openrouter/{model_name}"

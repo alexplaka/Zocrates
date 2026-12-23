@@ -190,6 +190,10 @@ async def predict_next_user_prompt(
         },
     ]
 
+    from zocrates.llm import qualify_openrouter_router_model
+
+    model = qualify_openrouter_router_model(model)
+
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": messages,

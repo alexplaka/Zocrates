@@ -339,6 +339,56 @@ def test_build_agent_llm_free_model_fallback():
     assert "models" not in getattr(paid_llm, "_additional_args", {})
 
 
+def test_openrouter_router_model_id_and_resolution():
+    from unittest.mock import AsyncMock
+
+    from zocrates.llm import _resolve_model_name, build_agent_llm, qualify_openrouter_router_model
+
+    assert qualify_openrouter_router_model("openrouter/free") == "openrouter/openrouter/free"
+    assert qualify_openrouter_router_model("openrouter/auto-code") == "openrouter/openrouter/auto-code"
+    assert qualify_openrouter_router_model("openrouter/openrouter/free") == "openrouter/openrouter/free"
+    assert qualify_openrouter_router_model("openrouter/custom-coord") == "openrouter/custom-coord"
+    assert qualify_openrouter_router_model("openrouter/nvidia/nemotron-3.5-lightning:free") == (
+        "openrouter/nvidia/nemotron-3.5-lightning:free"
+    )
+
+    assert _resolve_model_name("openrouter/free", "openrouter_llm") == "openrouter/openrouter/free"
+    assert (
+        _resolve_model_name("openrouter/openrouter/free", "openrouter_llm")
+        == "openrouter/openrouter/free"
+    )
+    # Non-router org-less ids keep the pre-existing provider-prefix behavior
+    assert (
+        _resolve_model_name("openrouter/custom-coord", "openrouter_llm")
+        == "openrouter/custom-coord"
+    )
+    # Normal provider-prefixed models stay unchanged
+    assert (
+        _resolve_model_name("openrouter/nvidia/nemotron-3.5-lightning:free", "openrouter_llm")
+        == "openrouter/nvidia/nemotron-3.5-lightning:free"
+    )
+
+    router_llm = build_agent_llm(
+        {"model": "openrouter/free"},
+        global_cfg={"llm_provider": "openrouter_llm", "llm_model": "nvidia/nemotron-3.5-lightning:free"},
+    )
+    assert router_llm.model == "openrouter/openrouter/free"
+
+    raw_router = [
+        {
+            "id": "openrouter/free",
+            "name": "Free Models Router",
+            "context_length": 200000,
+            "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
+            "pricing": {"prompt": "0", "completion": "0"},
+        }
+    ]
+    with patch("zocrates.llm.fetch_and_cache_openrouter_models", new=AsyncMock(return_value=raw_router)):
+        models = asyncio.run(get_openrouter_models())
+    # Catalog keeps the legacy unprefixed router id; resolution qualifies it for LiteLLM
+    assert [m["id"] for m in models] == ["openrouter/free"]
+
+
 def test_build_agent_llm_precedence(tmp_path):
     from zocrates.llm import build_agent_llm
 

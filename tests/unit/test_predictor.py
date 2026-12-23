@@ -118,6 +118,24 @@ def test_predict_openrouter_call_arguments():
     assert kwargs["extra_body"] == {"reasoning": {"effort": "none"}}
 
 
+def test_predict_router_slug_qualified_before_call():
+    mock_call = AsyncMock(return_value=_fake_response("Compare Medusa heads against our draft models"))
+    with patch("litellm.acompletion", new=mock_call):
+        asyncio.run(predict_next_user_prompt([LIBRARY_TURN], model="openrouter/free", api_key="sk-test"))
+    kwargs = mock_call.call_args.kwargs
+    assert kwargs["model"] == "openrouter/openrouter/free"
+    assert kwargs["extra_body"] == {"reasoning": {"effort": "none"}}
+
+
+def test_predict_already_qualified_router_slug_not_double_prefixed():
+    mock_call = AsyncMock(return_value=_fake_response("Compare Medusa heads against our draft models"))
+    with patch("litellm.acompletion", new=mock_call):
+        asyncio.run(
+            predict_next_user_prompt([LIBRARY_TURN], model="openrouter/openrouter/free", api_key="sk-test")
+        )
+    assert mock_call.call_args.kwargs["model"] == "openrouter/openrouter/free"
+
+
 def test_predict_non_openrouter_model_omits_reasoning_body():
     mock_call = AsyncMock(return_value=_fake_response("Compare Medusa heads against our draft models"))
     with patch("litellm.acompletion", new=mock_call):
