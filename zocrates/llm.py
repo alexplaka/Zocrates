@@ -37,15 +37,6 @@ logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 86400  # 24 hours default expiration
 
-# Free OpenRouter models share free-tier quotas and can be degraded or rate-limited.
-# When an agent's OpenRouter model is a `:free` variant, pass this model in
-# OpenRouter's `models` fallback array so failing requests fail over to another
-# free model instead of erroring out the turn. Update this slug when the free
-# catalog changes (keep it a bare `:free` OpenRouter slug to guarantee zero cost).
-# particle-1 supports tool calling and every thinking effort used by agents
-# (max/xhigh/high/medium/low/minimal/none) without mandatory reasoning.
-OPENROUTER_FREE_FALLBACK_MODEL = "particle-ai/particle-1:free"
-
 # OpenRouter router slugs are the only OpenRouter model IDs whose own name starts
 # with "openrouter/". Stored/catalog ids arrive as the bare router slug (e.g.
 # "openrouter/free"), which LiteLLM would otherwise split into provider
@@ -285,11 +276,6 @@ def build_agent_llm(
             # "HTTP-Referer": "https://github.com/alexplaka/Zocrates",
             "X-OpenRouter-Title": "Zocrates",
         }
-        if model_name.endswith(":free"):
-            fallback_slug = OPENROUTER_FREE_FALLBACK_MODEL.removeprefix("openrouter/")
-            primary_slug = model_name.removeprefix("openrouter/")
-            if fallback_slug and fallback_slug != primary_slug:
-                kwargs["models"] = [fallback_slug]
 
     # 2. Local Ollama
     elif provider == "ollama":

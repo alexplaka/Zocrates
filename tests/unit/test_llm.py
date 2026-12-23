@@ -304,8 +304,8 @@ def test_embedding_connection_helper(tmp_path):
         assert res_cloud["dimension"] == 1024
 
 
-def test_build_agent_llm_free_model_fallback():
-    from zocrates.llm import OPENROUTER_FREE_FALLBACK_MODEL, build_agent_llm
+def test_build_agent_llm_free_model_has_no_implicit_fallback():
+    from zocrates.llm import build_agent_llm
 
     free_llm = build_agent_llm(
         {},
@@ -314,20 +314,16 @@ def test_build_agent_llm_free_model_fallback():
             "llm_model": "nvidia/nemotron-3.5-lightning:free",
         },
     )
-    assert getattr(free_llm, "_additional_args", {}).get("models") == [
-        OPENROUTER_FREE_FALLBACK_MODEL
-    ]
+    assert "models" not in getattr(free_llm, "_additional_args", {})
 
-    synth_llm = build_agent_llm(
-        {"model": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"},
+    router_llm = build_agent_llm(
+        {"model": "openrouter/free"},
         global_cfg={
             "llm_provider": "openrouter_llm",
-            "llm_model": "nvidia/nemotron-3.5-lightning:free",
+            "llm_model": "openrouter/free",
         },
     )
-    assert getattr(synth_llm, "_additional_args", {}).get("models") == [
-        OPENROUTER_FREE_FALLBACK_MODEL
-    ]
+    assert "models" not in getattr(router_llm, "_additional_args", {})
 
     paid_llm = build_agent_llm(
         {},

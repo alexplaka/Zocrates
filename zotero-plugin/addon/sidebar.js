@@ -2967,12 +2967,12 @@ const ONBOARDING_PRESETS = {
     warning: true,
     fields: {
       provider: "openrouter_llm",
-      model: "nvidia/nemotron-3.5-lightning:free",
+      model: "openrouter/free",
       synthesisModel: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
       embedMode: "cloud",
       cloudEmbeddingModel: "openrouter/nvidia/nemotron-3.5-embed-1b:free",
       vlmChoice: "openrouter",
-      vlmModel: "openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+      vlmModel: "openrouter/free",
       vlmBackupModel: "openrouter/nvidia/nemotron-3.5-super-vl:free",
       vlmMaxImagesPerDoc: 3,
     },
@@ -2984,9 +2984,9 @@ const ONBOARDING_PRESETS = {
         online_search: { model: null, thinking_level: "low" },
         online_synthesizer: { model: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", thinking_level: "high" },
       },
-      citation_verification_provider: "local_laya",
-      citation_verification_model: "laya",
-      citation_verification_enabled: false,
+      citation_verification_provider: "openrouter",
+      citation_verification_model: "~perplexity/pplx-decider-flash-latest:free",
+      citation_verification_enabled: true,
       reranker_model: "nvidia/nemotron-3.5-rerank-8b:free",
       enable_predictive_ghost_input: false,
       enable_adaptive_compaction: false,
@@ -3254,7 +3254,7 @@ function renderOnboardingWizardCard() {
       if (!val || val === "gemma4:12b") {
         if (w.modelInput) {
           if (w.activePresetKey === "free") {
-            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "nvidia/nemotron-3.5-lightning:free";
+            w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.free && ONBOARDING_PRESETS.free.fields.model) || "openrouter/free";
           } else {
             w.modelInput.value = (ONBOARDING_PRESETS && ONBOARDING_PRESETS.recommended && ONBOARDING_PRESETS.recommended.fields.model) || "openrouter/~z-ai/glm-flash-latest";
           }
@@ -3530,7 +3530,7 @@ function syncOnboardingAiEngineUi(w) {
     if (w.baseUrlRow) w.baseUrlRow.style.display = "none";
     if (w.modelInput) {
       if (w.activePresetKey === "free") {
-        w.modelInput.placeholder = "nvidia/nemotron-3.5-lightning:free";
+        w.modelInput.placeholder = "openrouter/free";
       } else {
         w.modelInput.placeholder = "openrouter/~z-ai/glm-flash-latest";
       }

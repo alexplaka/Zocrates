@@ -152,9 +152,10 @@ async function runTests() {
     assert.strictEqual(rec.layaRowVisible, false);
 
     const free = sidebar.mapPresetToWizardFields("free");
-    assert.strictEqual(free.model, "nvidia/nemotron-3.5-lightning:free");
+    assert.strictEqual(free.model, "openrouter/free");
     assert.strictEqual(free.synthesisModel, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
     assert.strictEqual(free.cloudEmbeddingModel, "openrouter/nvidia/nemotron-3.5-embed-1b:free");
+    assert.strictEqual(free.vlmModel, "openrouter/free");
     assert.strictEqual(free.vlmBackupModel, "openrouter/nvidia/nemotron-3.5-super-vl:free");
     assert.strictEqual(free.vlmMaxImagesPerDoc, 3);
     assert.strictEqual(free.warning, true, "Free tier must surface the experimental warning");
@@ -253,15 +254,19 @@ async function runTests() {
       "nvidia/nemotron-3.5-rerank-8b:free",
       "Free tier must persist the free reranker — the paid default must not leak through"
     );
-    assert.strictEqual(p.llmConfig.citation_verification_enabled, false);
-    assert.strictEqual(p.llmConfig.citation_verification_provider, "local_laya");
-    assert.strictEqual(p.llmConfig.citation_verification_model, "laya");
+    assert.strictEqual(p.llmConfig.citation_verification_enabled, true);
+    assert.strictEqual(p.llmConfig.citation_verification_provider, "openrouter");
+    assert.strictEqual(
+      p.llmConfig.citation_verification_model,
+      "~perplexity/pplx-decider-flash-latest:free"
+    );
     assert.strictEqual(p.llmConfig.enable_predictive_ghost_input, false);
     assert.strictEqual(p.llmConfig.enable_adaptive_compaction, false);
     assert.strictEqual(
       p.llmConfig.override_agent_models.library_synthesizer.model,
       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
     );
+    assert.strictEqual(p.ragConverter.vlm_captioning_model, "openrouter/free");
     assert.strictEqual(
       p.ragConverter.vlm_captioning_backup_model,
       "openrouter/nvidia/nemotron-3.5-super-vl:free"
@@ -1558,14 +1563,15 @@ async function runTests() {
       w.providerSelect.dispatchEvent("change");
       assert.strictEqual(w.modelInput.value, "openrouter/~z-ai/glm-flash-latest");
 
-      // 8. Free preset card click updates placeholder to nvidia free model and pre-fills free synthesis model
+      // 8. Free preset card click updates placeholder to openrouter/free router and pre-fills free synthesis model
       const freeCard = w.presetCards.find((btn) => btn.dataset.presetKey === "free");
       assert.ok(freeCard, "free preset card must exist");
       freeCard.dispatchEvent("click");
       assert.strictEqual(w.activePresetKey, "free");
-      assert.strictEqual(w.modelInput.placeholder, "nvidia/nemotron-3.5-lightning:free");
+      assert.strictEqual(w.modelInput.placeholder, "openrouter/free");
       assert.strictEqual(w.baseUrlRow.style.display, "none");
-      assert.strictEqual(w.modelInput.value, "nvidia/nemotron-3.5-lightning:free");
+      assert.strictEqual(w.modelInput.value, "openrouter/free");
+      assert.strictEqual(w.vlmModel.value, "openrouter/free");
       assert.strictEqual(
         w.synthesisModelInput.value,
         "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -1584,7 +1590,7 @@ async function runTests() {
       // Switching back to openrouter_llm from local restores free synthesis model and placeholder
       w.providerSelect.value = "openrouter_llm";
       w.providerSelect.dispatchEvent("change");
-      assert.strictEqual(w.modelInput.value, "nvidia/nemotron-3.5-lightning:free");
+      assert.strictEqual(w.modelInput.value, "openrouter/free");
       assert.strictEqual(w.synthesisModelInput.value, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
       assert.strictEqual(w.synthesisModelInput.placeholder, "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free");
 
