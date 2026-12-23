@@ -102,6 +102,23 @@ Items lacking full-text attachments (materialized as `text/zotero-metadata` bund
 * **Abstract-Bearing Metadata Items**: Items with an abstract are indexed into ChromaDB and FTS5, participating in evidence-gated hybrid retrieval, manual relations, and shared tags.
 * **Abstract-Less Metadata Items**: Items lacking an abstract bypass dense/BM25 hybrid query execution (preventing spurious single-sentence or title-only vector collisions) while participating in manual relations and shared tag matching. If unconnected, they appear predictably as perimeter orphan nodes rather than being omitted from the visualization.
 
+### 2.7 Graph Evaluation During Full Library Synchronization
+Full library synchronization evaluates hybrid graph edges **after** all item, standalone note, and standalone attachment ingestion loops complete. Only keys actually processed (converted, indexed, or reconciled) during that sync run are evaluated; this includes processed attachments, metadata-only items, notes reconciled by the upfront note refresh sweep, retried notes, and standalone attachments (each evaluated once, after ingestion). No-op syncs incur zero graph query embeddings; note-only syncs evaluate only their processed notes without additional live-note expansion. Within-batch pairs are evaluated after all chunks are indexed so ingestion order does not hide connections.
+
+Notes are graph nodes. When at least one processed key is a non-note document, **all live notes** with indexable content (standalone notes and active notes with active, existing parents; empty or cleared notes are excluded) are also evaluated so child and standalone notes connect to newly added papers during fresh-library onboarding and later paper syncs. If parent-activity lookup fails, live-note expansion is skipped rather than falling back to all notes. Background paper conversions outside full sync (`AutoConverter`, direct conversion, or single-item re-ingest) do not run this all-notes expansion; existing child notes may remain unconnected to those papers until a later non-note full sync, `/graph/recompute`, note edit, or note re-ingest.
+
+Graph ground-truth synchronization (`sync_manual_relations`, `sync_shared_tags`) and all-row `item_relations.md` regeneration are local-only stages of the full-sync tail and incur no embeddings. Startup/registration metadata sweeps are graph-free: notes refreshed or re-indexed there are picked up by a later non-note full sync, note edit/re-ingest, or `/graph/recompute`.
+
+**Limitations of incremental evaluation:**
+* **No automatic backfill for existing libraries or graph-disabled runs:** full sync evaluates only keys processed during that run, so edges not computed during a sync (for example in an existing library or a graph-disabled run) are not backfilled automatically. Recovery is `POST /graph/recompute` (which currently has no plugin UI control) or re-ingesting the affected items.
+* **Old → new asymmetry:** only processed keys' queries run (plus all live notes when a non-note key is processed). When a paper is added later, edges discoverable only from an older non-note document's query are not recomputed until that document is re-ingested or a full regeneration runs.
+* **Frontmatter, lazy-mutation, and tag edits on skipped attachments:** title, tag, abstract, parent-linkage, or collection edits that do not cause re-ingestion/reconciliation do not trigger hybrid evaluation. Global shared-tag sync upserts tag edges from live tags; metadata-only items whose content hash changes are re-ingested and evaluated; non-empty notes whose title or parent changes are re-indexed and evaluated.
+* **Notes whose bundles were repaired while their index snapshots were unchanged** (for example an empty note whose title or parent changed) are not evaluated.
+* **Silent hybrid-search outages:** `evaluate_and_persist_edges()` catches and logs store-search/embedding failures and returns normally, so an outage can leave hybrid edges missing without failing synchronization.
+* **Best-effort, in-memory evaluation:** processed keys are not graph-evaluated if graph relations are disabled during the run, the tail fails, an individual evaluation raises, the sync is cancelled or auto-aborted (standalone attachments are evaluated in the same tail), or the process crashes before the tail. A subsequent no-op sync does not retry missed keys; recovery requires `/graph/recompute`, re-ingest, or a future regeneration pass.
+* **No pruning or score lowering:** edge persistence is additive (`score = max(...)`) and never deletes stale edges for retained documents; orphan purge on deletion still removes incident edges. All-row `item_relations.md` regeneration continues to serialize residual cleared-note edges. Full graph regeneration/reset is out of scope.
+* **Startup sweep note-refresh gap:** notes reconciled or re-indexed by a startup/registration sweep are not graph-evaluated there; a later no-op sync does not expand all notes.
+
 ---
 
 ## 3. SQLite Schema & Storage Invariants
@@ -268,5 +285,5 @@ To keep the primary chat workspace minimal and uncluttered:
 | Endpoint | Method | Parameters | Description |
 | :--- | :--- | :--- | :--- |
 | `/graph/data` | `GET` | `center_key`, `collection_key`, `depth`, `min_score`, `include_curated`, `include_tags` | Returns complete `{nodes: [...], links: [...]}` graph payload with node degrees, titles, authors, years, and coalesced link types. |
-| `/graph/recompute` | `POST` | `item_keys` (optional) | Recomputes and persists paper relation edges for specified or all items, updating `item_relations.md`. |
+| `/graph/recompute` | `POST` | `item_keys` (optional) | Additive re-evaluation/upsert pass for specified or all items, updating `item_relations.md`. It is the REST-only recovery path for missed edges (there is currently no plugin UI control) and re-runs hybrid queries and ground truth with the active embedder, but cannot delete stale edges, lower existing scores, or cleanly re-score/migrate edges after an embedding model change. |
 | `/graph/view` | `GET` | None | Serves standalone web visualizer (`zocrates/templates/graph_view.html`). |

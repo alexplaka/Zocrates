@@ -581,3 +581,45 @@ def test_startup_sweep_purge_race_no_resurrection(mock_syncer_environment, monke
     assert res["indexed"] == 0
     assert "SW_PURGE" not in syncer.store.rows
     assert not (cache_dir / "SW_PURGE").exists()
+
+
+def test_startup_sweep_graph_free_and_forwards_changed_keys(
+    mock_syncer_environment, monkeypatch
+):
+    """Startup sweep performs no graph evaluation and forwards changed_keys_out only for processed notes."""
+    syncer, _, cache_dir, sqlite_path = mock_syncer_environment
+    _add_zotero_note(
+        sqlite_path, 10, "SW_GRAPH_FREE", "Graph Free", "<p>Initial graph-free body.</p>"
+    )
+
+    evaluated: list[str] = []
+    monkeypatch.setattr(
+        "zocrates.rag.graph_engine.evaluate_and_persist_edges",
+        lambda key, *args, **kwargs: evaluated.append(key) or [],
+    )
+
+    changed: set[str] = set()
+    first = syncer.sync_metadata_staleness(changed_keys_out=changed)
+    assert first["notes_indexed"] == 1
+    assert changed == {"SW_GRAPH_FREE"}
+    assert evaluated == []
+
+    changed_second: set[str] = set()
+    second = syncer.sync_metadata_staleness(changed_keys_out=changed_second)
+    assert second["notes_index_skipped"] == 1
+    assert changed_second == set()
+    assert evaluated == []
+
+    # A later edit is raw processed and recorded, still without graph side effects.
+    _add_zotero_note(
+        sqlite_path,
+        10,
+        "SW_GRAPH_FREE",
+        "Graph Free",
+        "<p>Edited graph-free body with extra words.</p>",
+    )
+    changed_third: set[str] = set()
+    third = syncer.sync_metadata_staleness(changed_keys_out=changed_third)
+    assert third["notes_indexed"] == 1
+    assert changed_third == {"SW_GRAPH_FREE"}
+    assert evaluated == []

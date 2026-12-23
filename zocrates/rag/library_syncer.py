@@ -11,7 +11,7 @@ import hashlib
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -274,6 +274,26 @@ def index_matches_note_snapshot(
     return True
 
 
+def _live_note_has_indexable_content(note: ZoteroNote) -> bool:
+    """Return True when a live note composes to content beyond its title.
+
+    Empty or cleared notes produce no indexed chunks; evaluating them during
+    live-note graph expansion would build a title-only query that can still
+    embed and create spurious edges. Composition failures fail open (return
+    True) with a warning so a valid non-empty note is never silently dropped.
+    """
+    try:
+        parts = compose_note_bundle_document(note)
+    except Exception as exc:
+        logger.warning(
+            "Live note content check failed for %s (keeping note eligible): %s",
+            note.note_key,
+            exc,
+        )
+        return True
+    return note_bundle_has_indexable_content(parts.full_doc)
+
+
 def supersede_metadata_bundle_if_needed(parent_key: str, syncer: Any) -> None:
     """If a text/zotero-metadata bundle exists for parent_key, purge it sequentially."""
     if not parent_key:
@@ -464,6 +484,7 @@ class LibrarySyncer:
         cancel_check: Callable[[], bool] | None = None,
         *,
         reconciled_note_keys_out: set[str] | None = None,
+        changed_keys_out: set[str] | None = None,
     ) -> dict[str, int]:
         """Scan cached bundles and synchronize frontmatter and FTS5 for any modified in Zotero.
 
@@ -479,6 +500,8 @@ class LibrarySyncer:
                 bundle sweep.
             reconciled_note_keys_out: Optional set receiving note keys whose bundle and
                 index reconciliation completed successfully in the note sweep.
+            changed_keys_out: Optional set receiving note keys whose raw index
+                reconciliation status was ``"processed"`` in the note sweep.
 
         Returns:
             Summary dict containing counts of total, updated, skipped, and errored items,
@@ -498,6 +521,7 @@ class LibrarySyncer:
             notes_res = self.refresh_note_bundles(
                 cancel_check=cancel_check,
                 reconciled_keys_out=reconciled_note_keys_out,
+                changed_keys_out=changed_keys_out,
             )
         except Exception as exc:
             logger.warning("Note bundle sweep failed: %s", exc)
@@ -547,6 +571,7 @@ class LibrarySyncer:
         cancel_check: Callable[[], bool] | None = None,
         *,
         reconciled_keys_out: set[str] | None = None,
+        changed_keys_out: set[str] | None = None,
     ) -> dict[str, int]:
         """Re-materialize drifted note bundles and reconcile their search index rows.
 
@@ -577,6 +602,9 @@ class LibrarySyncer:
                 failures, and cancellations are not recorded, leaving those notes
                 eligible for retry in ``full_sync``'s standalone-note loop and the
                 next sweep.
+            changed_keys_out: Optional set receiving note keys whose raw index
+                reconciliation status was ``"processed"``. Skipped, cleared,
+                cancelled, inactive, and failed notes are not recorded.
 
         Returns:
             Additive counts: ``refreshed``/``skipped``/``errored`` for bundles and
@@ -674,6 +702,8 @@ class LibrarySyncer:
                             )
                             if status == "processed":
                                 counts["indexed"] += 1
+                                if changed_keys_out is not None:
+                                    changed_keys_out.add(live.note_key)
                             elif status == "cleared":
                                 counts["cleared"] += 1
                             else:
@@ -695,12 +725,53 @@ class LibrarySyncer:
                     counts["errored"] += 1
         return counts
 
+    def evaluate_graph_changed_keys(
+        self,
+        keys: Iterable[str] | None,
+        *,
+        sync_bundle_files: bool = False,
+        sync_ground_truth: bool = False,
+    ) -> None:
+        """Evaluate graph edges for changed item keys under per-key note locks.
+
+        Keys are deduplicated and sorted for deterministic evaluation order. Empty
+        or None input is a fast no-op. Per-key evaluation failures are logged and
+        isolated.
+        """
+        if keys is None:
+            return
+        ordered_keys = sorted({key for key in keys if key})
+        if not ordered_keys:
+            return
+
+        from zocrates.rag.graph_engine import evaluate_and_persist_edges
+
+        for item_key in ordered_keys:
+            try:
+                with self._note_lock(item_key):
+                    evaluate_and_persist_edges(
+                        item_key,
+                        self,
+                        sync_bundle_files=sync_bundle_files,
+                        sync_ground_truth=sync_ground_truth,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Failed edge evaluation for %s in full_sync tail: %s",
+                    item_key,
+                    exc,
+                )
+
     async def full_sync(
         self,
         progress_callback: Callable[[dict], None] | None = None,
         cancel_check: Callable[[], bool] | None = None,
     ) -> dict:
         """Scan every item, note, and standalone attachment in the library and ingest those not yet indexed.
+
+        Graph relation edges are evaluated after all ingestion loops only for keys
+        processed during this run (plus all live notes when any non-note key was
+        processed), so no-op syncs perform zero graph query embeddings.
 
         The initial metadata/note sweep reconciles note bundles from a single
         revalidated snapshot per note; an external Zotero edit landing after
@@ -769,6 +840,7 @@ class LibrarySyncer:
         cancelled = False
         auto_aborted = False
         reconciled_note_keys: set[str] = set()
+        changed_keys: set[str] = set()
         # Synchronize metadata for existing bundles modified in Zotero. The note
         # sweep reconciles note bundles and indexes independently first so parent
         # attachment failures and cancellation preserve note coverage; the item and
@@ -779,6 +851,7 @@ class LibrarySyncer:
                 self.sync_metadata_staleness,
                 cancel_check=_cancel_requested,
                 reconciled_note_keys_out=reconciled_note_keys,
+                changed_keys_out=changed_keys,
             )
             logger.info("Metadata staleness sync in full_sync complete: %s", staleness_res)
         except Exception as exc:
@@ -824,6 +897,7 @@ class LibrarySyncer:
                     item.title,
                     evaluate_edges=False,
                     skip_note_keys=reconciled_note_keys,
+                    changed_keys_out=changed_keys,
                 )
                 if result == "processed":
                     processed += 1
@@ -858,10 +932,12 @@ class LibrarySyncer:
                 consecutive_failures = 0
             else:
                 try:
-                    # The graph-relations tail evaluates edges for every note
-                    # once, so the retry pass must skip per-note evaluation.
+                    # The graph-relations tail evaluates changed keys after all
+                    # ingestion loops, so the retry pass must skip per-note evaluation.
                     result = await self._ingest_standalone_note(
-                        note, evaluate_edges=False
+                        note,
+                        evaluate_edges=False,
+                        changed_keys_out=changed_keys,
                     )
                     if result == "processed":
                         processed += 1
@@ -892,7 +968,9 @@ class LibrarySyncer:
             if cancelled:
                 break
             try:
-                result = await self._ingest_standalone_attachment(att)
+                result = await self._ingest_standalone_attachment(
+                    att, evaluate_edges=False, changed_keys_out=changed_keys
+                )
                 if result == "processed":
                     processed += 1
                 else:
@@ -936,23 +1014,80 @@ class LibrarySyncer:
                         return
 
                     with _open_meta_db(self.processor._cache_dir) as meta_conn:
-                        rows = meta_conn.execute("SELECT item_key FROM conversion_meta").fetchall()
-                        from zocrates.rag.graph_engine import evaluate_and_persist_edges
+                        rows = meta_conn.execute(
+                            "SELECT item_key, content_type FROM conversion_meta"
+                        ).fetchall()
+                        content_types = {
+                            r["item_key"]: r["content_type"] for r in rows
+                        }
 
-                        for r in rows:
-                            try:
-                                evaluate_and_persist_edges(
-                                    r["item_key"],
-                                    self,
-                                    sync_bundle_files=False,
-                                    sync_ground_truth=False,
+                        # Fresh-library onboarding and later paper additions: when any
+                        # processed key is non-note, re-evaluate all live notes so they
+                        # connect to newly added papers.
+                        if any(
+                            content_types.get(key) != "text/note"
+                            for key in changed_keys
+                        ):
+                            live_note_keys: list[str] = []
+                            if self.db:
+                                try:
+                                    live_notes = self.db.get_all_notes()
+                                except Exception as exc_note:
+                                    logger.warning(
+                                        "Live note expansion skipped (Zotero note read failed): %s",
+                                        exc_note,
+                                    )
+                                    live_notes = []
+                                standalone_live_notes = [
+                                    note
+                                    for note in live_notes
+                                    if note.note_key
+                                    and note.parent_item_id is None
+                                ]
+                                child_live_notes = [
+                                    note
+                                    for note in live_notes
+                                    if note.note_key
+                                    and note.parent_item_id is not None
+                                    and note.parent_item_key
+                                ]
+                                parent_keys = list(
+                                    {
+                                        note.parent_item_key
+                                        for note in child_live_notes
+                                    }
                                 )
-                            except Exception as exc_inner:
-                                logger.warning(
-                                    "Failed edge evaluation for %s in full_sync tail: %s",
-                                    r["item_key"],
-                                    exc_inner,
-                                )
+                                active_parents: set[str] | None = set()
+                                if parent_keys:
+                                    try:
+                                        active_parents = self.db.get_active_item_keys(
+                                            parent_keys
+                                        )
+                                    except Exception as exc_note:
+                                        logger.warning(
+                                            "Live note expansion skipped (parent activity lookup failed): %s",
+                                            exc_note,
+                                        )
+                                        active_parents = None
+                                if active_parents is not None:
+                                    live_note_candidates = list(standalone_live_notes)
+                                    live_note_candidates.extend(
+                                        note
+                                        for note in child_live_notes
+                                        if note.parent_item_key in active_parents
+                                    )
+                                    live_note_keys = [
+                                        note.note_key
+                                        for note in live_note_candidates
+                                        if _live_note_has_indexable_content(note)
+                                    ]
+                            changed_keys.update(live_note_keys)
+
+                        self.evaluate_graph_changed_keys(
+                            sorted(changed_keys),
+                            sync_bundle_files=False,
+                            sync_ground_truth=False,
+                        )
 
                         n_manual = 0
                         n_tags = 0
@@ -1070,6 +1205,7 @@ class LibrarySyncer:
         evaluate_edges: bool = True,
         *,
         skip_note_keys: set[str] | None = None,
+        changed_keys_out: set[str] | None = None,
     ) -> str:
         """Convert and index one Zotero item along with its attached child notes."""
         attachments = self.db.get_attachments(item_id)
@@ -1224,6 +1360,8 @@ class LibrarySyncer:
                             },
                         )
                         self.processor.update_indexed_at(attachment.item_key)
+                        if changed_keys_out is not None:
+                            changed_keys_out.add(attachment.item_key)
                         if item_key:
                             supersede_metadata_bundle_if_needed(item_key, self)
                         item_processed = True
@@ -1315,6 +1453,8 @@ class LibrarySyncer:
                             },
                         )
                         self.processor.update_indexed_at(item_key)
+                        if changed_keys_out is not None:
+                            changed_keys_out.add(item_key)
                         item_processed = True
 
                         if evaluate_edges:
@@ -1344,7 +1484,10 @@ class LibrarySyncer:
                 continue
             try:
                 note_result = await self._ingest_note(
-                    n, force=force, evaluate_edges=evaluate_edges
+                    n,
+                    force=force,
+                    evaluate_edges=evaluate_edges,
+                    changed_keys_out=changed_keys_out,
                 )
                 if note_result == "processed":
                     notes_processed = True
@@ -1366,6 +1509,7 @@ class LibrarySyncer:
         *,
         force: bool = False,
         evaluate_edges: bool = True,
+        changed_keys_out: set[str] | None = None,
     ) -> str:
         """Canonical async note entry: offload locked bundle+index reconciliation.
 
@@ -1377,6 +1521,8 @@ class LibrarySyncer:
         def _work() -> str:
             with self._note_lock(note.note_key):
                 status = self._sync_note_index(note, force=force)
+                if status == "processed" and changed_keys_out is not None:
+                    changed_keys_out.add(note.note_key)
                 if evaluate_edges and status == "processed":
                     try:
                         from zocrates.rag.graph_engine import evaluate_and_persist_edges
@@ -1401,17 +1547,26 @@ class LibrarySyncer:
         force: bool = False,
         *,
         evaluate_edges: bool = True,
+        changed_keys_out: set[str] | None = None,
     ) -> str:
         """Convert and index a standalone or parent-detached Zotero note."""
         result = await self._ingest_note(
-            note, force=force, evaluate_edges=evaluate_edges
+            note,
+            force=force,
+            evaluate_edges=evaluate_edges,
+            changed_keys_out=changed_keys_out,
         )
         if result == "processed":
             gc.collect()
         return result
 
     async def _ingest_standalone_attachment(
-        self, attachment: ZoteroAttachment, force: bool = False
+        self,
+        attachment: ZoteroAttachment,
+        force: bool = False,
+        *,
+        evaluate_edges: bool = True,
+        changed_keys_out: set[str] | None = None,
     ) -> str:
         """Convert and index a standalone file attachment (no parent item)."""
         parent_item = None
@@ -1553,25 +1708,29 @@ class LibrarySyncer:
             },
         )
 
+        if changed_keys_out is not None:
+            changed_keys_out.add(attachment.item_key)
+
         if attachment.parent_item_key:
             supersede_metadata_bundle_if_needed(attachment.parent_item_key, self)
 
-        try:
-            from zocrates.rag.graph_engine import evaluate_and_persist_edges
+        if evaluate_edges:
+            try:
+                from zocrates.rag.graph_engine import evaluate_and_persist_edges
 
-            await loop.run_in_executor(
-                None,
-                evaluate_and_persist_edges,
-                attachment.item_key,
-                self,
-                True,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Edge evaluation failed for standalone attachment %s: %s",
-                attachment.item_key,
-                exc,
-            )
+                await loop.run_in_executor(
+                    None,
+                    evaluate_and_persist_edges,
+                    attachment.item_key,
+                    self,
+                    True,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Edge evaluation failed for standalone attachment %s: %s",
+                    attachment.item_key,
+                    exc,
+                )
 
         return "processed"
 
