@@ -2251,6 +2251,49 @@ async function runTests() {
     assert.strictEqual(warning.style.display, "none", "fetchLlmConfig must hide the unsaved warning for local_laya");
   });
 
+  // Test 34b: fetchStatus must materialize a persisted verification model that is
+  // not yet in the static option list (e.g. free-tier pplx-decider) before dirty state
+  // evaluation, so opening Settings after onboarding does not flash dirty.
+  await testAsync("fetchStatus: unlisted persisted decision model materializes without dirty flash", async () => {
+    resetSpies();
+
+    const modelSelect = env.document.getElementById("verification-model-select");
+    materializeStaticVerificationModelOptions(modelSelect);
+    env.document.getElementById("verification-provider-select").value = "openrouter";
+    env.document.getElementById("citation-verification-enabled-toggle").checked = true;
+
+    fetchHandler = async (url) => {
+      if (String(url).includes("/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "ready",
+            citation_verification_enabled: true,
+            citation_verification_provider: "openrouter",
+            citation_verification_model: "~perplexity/pplx-decider-flash-latest:free",
+            citation_verification_threshold: 0.6,
+            citation_verification_auto_start_local: true,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+
+    await api.fetchStatus();
+
+    assert.strictEqual(
+      modelSelect.value,
+      "~perplexity/pplx-decider-flash-latest:free",
+      "fetchStatus must select the persisted decision model even before the catalog fetch"
+    );
+    assert.strictEqual(
+      env.document.getElementById("verification-apply-btn").disabled,
+      true,
+      "Verification card must not flash dirty while materializing the persisted model"
+    );
+  });
+
   // Test 35: a stale legacy pref outside the static option list must neither deselect the
   // select nor fake an unsaved change on open, and the backend shape must then settle clean.
   await testAsync("loadPreferences: stale legacy pref value leaves the select at its static default and does not dirty the card", async () => {

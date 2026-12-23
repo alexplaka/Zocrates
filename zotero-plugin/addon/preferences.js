@@ -1397,6 +1397,7 @@ function initZocratesPreferences() {
         verificationProviderSelect.value = data.citation_verification_provider;
       }
       if (data.citation_verification_model && verificationModelSelect && data.citation_verification_model !== "laya") {
+        materializeConfiguredModelOption("decision", data.citation_verification_model);
         verificationModelSelect.value = data.citation_verification_model;
       }
       if (data.citation_verification_threshold !== undefined && verificationThresholdInput) {
@@ -1545,6 +1546,7 @@ function initZocratesPreferences() {
         verificationProviderSelect.value = data.citation_verification_provider;
       }
       if (verificationModelSelect && data.citation_verification_model && data.citation_verification_model !== "laya") {
+        materializeConfiguredModelOption("decision", data.citation_verification_model);
         verificationModelSelect.value = data.citation_verification_model;
       }
       if (verificationThresholdInput && data.citation_verification_threshold !== undefined) {
