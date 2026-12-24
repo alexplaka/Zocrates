@@ -399,6 +399,8 @@ CREATE TABLE IF NOT EXISTS conversion_failures (
 ```json
 {
   "status": "success",
+  "item_kind": "attachment",
+  "note_state": null,
   "item_key": "VDKHGW8P",
   "is_cached": true,
   "converter_id": "markitdown",
@@ -411,11 +413,18 @@ CREATE TABLE IF NOT EXISTS conversion_failures (
 }
 ```
 
+Every response carries additive `item_kind` (`note` / `attachment` / `regular` / `unknown`) and `note_state` (non-note responses return `null`). For a note key, the endpoint returns note-specific metadata (`content_type = "text/note"`), a top-level `markdown_path` whenever the bundle is cached (even with missing/legacy metadata), and an advisory, point-in-time `note_state` status (`indexed`, `pending_index`, `stale`, `not_materialized`, `empty`, `trashed`, `unknown`). The status request does not materialize note bundles or reconcile the search index; if status details cannot be read, it reports `unknown`. It runs off the event loop via `asyncio.to_thread()`, and treats directly trashed or parent-trashed notes as `trashed`. Note panes omit attachment-only fields (engine, parse quality, checkpoint, converter-failure alerts); the note status payload still returns full metadata and `failed_converters`.
+
 ### 10.3. Frontend Notification & ItemPane Integration
 
 1. **Decoupled Notifier (`bootstrap.js`)**: `Zotero.Zocrates.Notifier` maintains an event bus across DOM frames (ItemPane in main window, Sidebar in iframe), persisting up to 20 notifications in `localStorage`.
 2. **Sidebar Drawer (`sidebar.js`)**: Listens for notifications, displays the notification count badge on the header icon, and renders notifications with timestamps.
 3. **ItemPane Section (`lib/itemPane.js`)**:
+   - Uses the neutral localized section label **"Zocrates: Document Status"** for notes and attachments.
+   - Zotero 10 renders `note-editor` instead of `item-details` for note items, so `Zotero.ItemPaneManager.registerSection()` custom sections and the sidedrawer are not mounted in note mode. For note selections, Zocrates injects a native `collapsible-section` (16px Zocrates icon + localized title, persisted open state defaulting to collapsed) into the main-window item-pane `#zotero-note-editor` after the note editor box by wrapping the note-editor `item` setter; attachment and regular-item panes keep using the registered item-pane section unchanged.
+   - Resolves a target descriptor (`note` / `attachment` / `regular`) and renders note panes without fetching `/converters`; attachments keep the existing converter-engine UI.
+   - Note panes render a `note_state` badge (`Ingested & Indexed`, `Bundle Ready (Pending Index)`, `Needs Refresh`, `Not Materialized`, `No Indexable Content`, `In Trash`, `Status Unavailable`), applicable metadata only (Parent, Converted, Char Count, Source Hash), **View Markdown** when cached, and a **Re-index Note** button in place of attachment re-conversion. Re-index Note posts `POST /items/ingest` for the note key, maps per-key `processed` / `skipped` / `error:` results to both inline item-pane feedback and notifications, re-renders only on `processed`, and leaves the pane untouched on `skipped` (already up to date).
+   - Trashed and parent-trashed notes show an explicit unavailable message with no actionable controls.
    - Annotates failed engines in the dropdown: `Docling Local ⚠️ (Failed previously)`.
    - Merges the recorded Datalab processing mode into the **Engine** row: `datalab (v1.0) · accurate`. The mode comes from `GET /items/{item_key}/status` (the `converter_mode` column exposed through `get_metadata`) and is appended only when present, so non-Datalab engines render exactly as before (`markitdown (v1.0)`).
    - Renders a compact warning alert box explaining why the active bundle remains MarkItDown.
@@ -621,7 +630,8 @@ For extracted figures, diagrams, and plots in Markdown documents that lack descr
 | `POST` | `/convert/{item_key}` | Re-convert an item with specified `converter_id`, replace bundle on success, and re-index vector store |
 | `POST` | `/batch-convert` | SSE stream for serial batch document conversions across multiple items (optional `datalab_mode`: `fast` / `balanced` / `accurate`; payloads carry `requested_mode` / `actual_mode` for Datalab) |
 | `POST` | `/batch-index` | SSE stream for fast chunking and vector embedding of cached attachment Markdown documents from attachment discovery/pending flow (no note indexing path; explicit note keys skipped) without re-conversion |
-| `GET` | `/items/{item_key}/status` | Get item metadata, bundle status, and `failed_converters` mapping |
+| `GET` | `/items/{item_key}/status` | Get item metadata, bundle status, `failed_converters` mapping, and additive `item_kind` / `note_state` (note-aware status with advisory point-in-time state and top-level `markdown_path`) |
+| `POST` | `/items/ingest` | Directly ingest attachment-free regular items or notes by key; also powers the item-pane **Re-index Note** action via the shared note bundle/index reconciliation path |
 | `GET` | `/library/conversion-status` | Single-query bulk summary of indexed, pending-index, and unconverted attachment documents across the entire library (notes excluded; sync-owned) |
 | `GET` | `/cost-estimate` | Pre-scan targeted items' PDF page counts and calculate estimated USD cost with non-PDF fallback routing (optional `mode` for Datalab per-mode pricing) |
 

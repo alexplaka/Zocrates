@@ -12,6 +12,7 @@ pref("zocrates.theme", "auto");
 pref("extensions.zotero.zocrates.theme", "auto");
 pref("zocrates.fontSize", "default");
 pref("extensions.zotero.zocrates.fontSize", "default");
+pref("extensions.zotero.panes.zocrates-note-status.open", false);
 pref("extensions.zocrates.citationsEnabled", true);
 pref("extensions.zocrates.referencesSectionEnabled", true);
 pref("extensions.zocrates.scholarPoliteEmail", "");

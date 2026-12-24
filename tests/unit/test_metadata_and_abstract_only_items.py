@@ -586,11 +586,13 @@ async def test_sync_item_dispatches_notes_and_attachments(tmp_path: Path):
     syncer._ingest_standalone_note.assert_awaited_once()
     syncer._ingest_item.assert_not_awaited()
 
-    # Attachment item returned by get_attachment_by_key
+    # Attachment item returned by get_attachment_by_key (no note owns this key)
+    mock_db.get_note_by_key.return_value = None
     mock_db.get_attachment_by_key.return_value = MagicMock(item_id=2, item_key="ATT1")
     res_att = await LibrarySyncer.sync_item(syncer, "ATT1")
     assert res_att == "att_processed"
     syncer._ingest_standalone_attachment.assert_awaited_once()
+    syncer._ingest_standalone_note.assert_awaited_once()
 
 
 def test_resolve_bundle_dir_metadata_on_demand_and_notices(tmp_path: Path):
