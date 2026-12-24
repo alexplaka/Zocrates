@@ -32,21 +32,34 @@ from zocrates.config import (
 
 logger = logging.getLogger(__name__)
 
+LAYA_PINNED_VERSION = "0.6.0"
+LAYA_PACKAGE_SPEC = f"laya=={LAYA_PINNED_VERSION}"
+
 __all__ = [
+    "LAYA_PACKAGE_SPEC",
+    "LAYA_PINNED_VERSION",
     "check_laya_running",
+    "find_laya_python",
+    "find_laya_serve_binary",
     "find_uv_binary",
     "get_decision_tool_status",
+    "get_installed_laya_version",
+    "get_uv_tool_bin_dir",
+    "get_uv_tool_dir",
     "install_laya_tool",
     "is_laya_installed",
     "is_uv_available",
+    "parse_laya_tool_list_version",
     "start_laya_daemon",
     "stop_laya_daemon",
     "test_decision_model_connectivity",
 ]
 
 _daemon_lock = threading.Lock()
+_laya_install_lock = threading.Lock()
 _managed_process: subprocess.Popen | None = None
 _managed_port: int | None = None
+_UV_DIR_QUERY_TIMEOUT_SEC = 3.0
 
 
 def find_uv_binary() -> str | None:
@@ -79,18 +92,131 @@ def is_uv_available() -> bool:
     return find_uv_binary() is not None
 
 
+def _laya_serve_name() -> str:
+    return "laya-serve.exe" if sys.platform == "win32" else "laya-serve"
+
+
+def _query_uv_tool_dir(uv_bin: str, args: list[str]) -> Path | None:
+    """Ask `uv tool dir [--bin]` for a path, failing open on timeout or error."""
+    try:
+        res = subprocess.run(
+            [uv_bin, "tool", "dir", *args],
+            capture_output=True,
+            text=True,
+            timeout=_UV_DIR_QUERY_TIMEOUT_SEC,
+        )
+        if res.returncode == 0:
+            lines = (res.stdout or "").strip().splitlines()
+            if lines:
+                candidate = Path(lines[0].strip())
+                if candidate.is_absolute():
+                    return candidate
+    except Exception:
+        pass
+    return None
+
+
+def get_uv_tool_dir() -> Path:
+    """Resolve the uv tool installation root, falling back to platform defaults."""
+    uv_bin = find_uv_binary()
+    if uv_bin:
+        found = _query_uv_tool_dir(uv_bin, [])
+        if found is not None:
+            return found
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "uv" / "tools"
+    xdg_data_home = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data_home) if xdg_data_home else Path.home() / ".local" / "share"
+    return base / "uv" / "tools"
+
+
+def get_uv_tool_bin_dir() -> Path:
+    """Resolve the directory where uv places installed tool executables."""
+    uv_bin = find_uv_binary()
+    if uv_bin:
+        found = _query_uv_tool_dir(uv_bin, ["--bin"])
+        if found is not None:
+            return found
+    if sys.platform == "win32":
+        userprofile = os.environ.get("USERPROFILE")
+        base = Path(userprofile) if userprofile else Path.home()
+        return base / ".local" / "bin"
+    xdg_bin_home = os.environ.get("XDG_BIN_HOME")
+    if xdg_bin_home:
+        return Path(xdg_bin_home)
+    return Path.home() / ".local" / "bin"
+
+
+def _fallback_bin_dirs() -> list[Path]:
+    """Return platform-standard executable directories for uv/Laya fallback lookups."""
+    if sys.platform == "win32":
+        userprofile = os.environ.get("USERPROFILE")
+        base = Path(userprofile) if userprofile else Path.home()
+        return [base / ".local" / "bin"]
+    dirs: list[Path] = []
+    xdg_bin_home = os.environ.get("XDG_BIN_HOME")
+    dirs.append(Path(xdg_bin_home) if xdg_bin_home else Path.home() / ".local" / "bin")
+    dirs.append(Path.home() / ".cargo" / "bin")
+    if sys.platform == "darwin":
+        dirs.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
+    return dirs
+
+
+def find_uv_managed_laya_binary() -> str | None:
+    """Locate uv-managed `laya-serve`, requiring positive `uv tool list` evidence."""
+    if get_installed_laya_version() is None:
+        return None
+    candidate = get_uv_tool_bin_dir() / _laya_serve_name()
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    return None
+
+
 def find_laya_serve_binary() -> str | None:
-    """Locate the `laya-serve` binary on PATH or in standard user tool directories."""
+    """Locate `laya-serve`, preferring uv-managed installs over standalone copies."""
+    uv_managed = find_uv_managed_laya_binary()
+    if uv_managed:
+        return uv_managed
     found = shutil.which("laya-serve")
     if found:
         return found
-    candidates = [
-        Path.home() / ".local" / "bin" / "laya-serve",
-        Path.home() / ".cargo" / "bin" / "laya-serve",
-    ]
-    for candidate in candidates:
+    for bin_dir in _fallback_bin_dirs():
+        candidate = bin_dir / _laya_serve_name()
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
+    return None
+
+
+def parse_laya_tool_list_version(stdout: str) -> str | None:
+    """Extract the installed Laya version from `uv tool list` output (e.g. "laya v0.6.0")."""
+    for line in (stdout or "").splitlines():
+        tokens = line.strip().split()
+        if len(tokens) >= 2 and tokens[0].lower() == "laya":
+            version = tokens[1].strip()
+            if version[:1] in ("v", "V"):
+                version = version[1:]
+            return version or None
+    return None
+
+
+def get_installed_laya_version() -> str | None:
+    """Return the uv-managed Laya version from `uv tool list`, or None if unknown."""
+    uv_bin = find_uv_binary()
+    if not uv_bin:
+        return None
+    try:
+        res = subprocess.run(
+            [uv_bin, "tool", "list"],
+            capture_output=True,
+            text=True,
+            timeout=_UV_DIR_QUERY_TIMEOUT_SEC,
+        )
+        if res.returncode == 0:
+            return parse_laya_tool_list_version(res.stdout)
+    except Exception:
+        pass
     return None
 
 
@@ -98,46 +224,41 @@ def is_laya_installed() -> bool:
     """Return whether Laya is installed either as a standalone binary or uv tool."""
     if find_laya_serve_binary() is not None:
         return True
-
-    uv_bin = find_uv_binary()
-    if uv_bin:
-        try:
-            res = subprocess.run(
-                [uv_bin, "tool", "list"],
-                capture_output=True,
-                text=True,
-                timeout=3.0,
-            )
-            if res.returncode == 0 and "laya" in res.stdout:
-                return True
-        except Exception:
-            pass
-
-    tool_dir = Path.home() / ".local" / "share" / "uv" / "tools" / "laya"
-    if tool_dir.exists() and tool_dir.is_dir():
+    if get_installed_laya_version() is not None:
         return True
-
     return False
 
 
 def find_laya_python() -> str | None:
     """Locate the Python executable used by the isolated Laya uv tool environment."""
-    tool_py = Path.home() / ".local" / "share" / "uv" / "tools" / "laya" / "bin" / "python3"
-    if tool_py.is_file() and os.access(tool_py, os.X_OK):
-        return str(tool_py)
+    tool_laya_dir = get_uv_tool_dir() / "laya"
+    if sys.platform == "win32":
+        py_candidates = [tool_laya_dir / "Scripts" / "python.exe"]
+    else:
+        py_candidates = [
+            tool_laya_dir / "bin" / "python3",
+            tool_laya_dir / "bin" / "python",
+        ]
+    for candidate in py_candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
 
     laya_bin = find_laya_serve_binary()
     if laya_bin:
         try:
             with open(laya_bin, "r", encoding="utf-8") as f:
                 first_line = f.readline()
-                if first_line.startswith("#!"):
-                    shebang = first_line[2:].strip()
-                    if os.path.isfile(shebang) and os.access(shebang, os.X_OK):
-                        return shebang
+            if first_line.startswith("#!"):
+                shebang_parts = first_line[2:].strip().split()
+                if shebang_parts:
+                    interpreter = shebang_parts[0]
+                    if os.path.isfile(interpreter) and os.access(interpreter, os.X_OK):
+                        return interpreter
         except Exception:
             pass
 
+    if sys.platform == "win32":
+        return shutil.which("python") or shutil.which("python3")
     return shutil.which("python3")
 
 
@@ -341,6 +462,20 @@ def check_laya_running(
     return False
 
 
+def _detect_laya_install(installed: bool) -> tuple[str, str | None]:
+    """Return (install_source, installed_version) for the local Laya runtime.
+
+    Only positive `uv tool list` metadata classifies an install as uv-managed;
+    binary/directory location alone is treated as a standalone install.
+    """
+    if not installed:
+        return "none", None
+    installed_version = get_installed_laya_version()
+    if installed_version is not None:
+        return "uv_tool", installed_version
+    return "standalone", None
+
+
 def get_decision_tool_status(config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Inspect local decision model runtime environment and return state metrics."""
     cfg = dict(config) if config is not None else load_zocrates_config()
@@ -349,6 +484,12 @@ def get_decision_tool_status(config: dict[str, Any] | None = None) -> dict[str, 
 
     uv_avail = is_uv_available()
     laya_inst = is_laya_installed()
+    install_source, installed_version = _detect_laya_install(laya_inst)
+    needs_update = (
+        install_source == "uv_tool"
+        and installed_version is not None
+        and installed_version != LAYA_PINNED_VERSION
+    )
     running = check_laya_running(local_url, timeout=0.5)
 
     active_device = "unknown"
@@ -380,63 +521,76 @@ def get_decision_tool_status(config: dict[str, Any] | None = None) -> dict[str, 
         "port": port,
         "local_url": local_url,
         "active_device": active_device,
+        "installed_version": installed_version,
+        "pinned_version": LAYA_PINNED_VERSION,
+        "install_source": install_source,
+        "needs_update": needs_update,
     }
 
 
 def install_laya_tool() -> dict[str, Any]:
-    """Install Laya as an isolated uv tool with FastAPI and Uvicorn."""
-    uv_bin = find_uv_binary()
-    if not uv_bin:
+    """Install or force-upgrade the pinned Laya uv tool with FastAPI and Uvicorn."""
+    if not _laya_install_lock.acquire(blocking=False):
         return {
             "status": "error",
-            "message": "The `uv` package manager was not found. Please install `uv` (https://docs.astral.sh/uv/) first.",
+            "message": "A Laya installation is already in progress. Please wait for it to finish.",
         }
-
-    cmd = [
-        uv_bin,
-        "tool",
-        "install",
-        "--with",
-        "uvicorn",
-        "--with",
-        "fastapi",
-        "laya",
-    ]
-    logger.info("Installing Laya tool via: %s", " ".join(cmd))
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300.0,
-        )
-        if proc.returncode != 0:
-            # Surfacing install/stderr detail is deliberate diagnostics UX for the
-            # user fixing their own install; the py/stack-trace-exposure alerts on
-            # this path are reviewed and intentionally left open:
-            # docs/architecture/codeql-accepted-findings.md §3.
-            err_msg = proc.stderr.strip() or proc.stdout.strip() or f"Process exited with code {proc.returncode}"
-            logger.error("Failed to install Laya uv tool: %s", err_msg)
+        uv_bin = find_uv_binary()
+        if not uv_bin:
             return {
                 "status": "error",
-                "message": f"Installation failed: {err_msg}",
+                "message": "The `uv` package manager was not found. Please install `uv` (https://docs.astral.sh/uv/) first.",
             }
-        logger.info("Successfully installed Laya uv tool.")
-        return {
-            "status": "success",
-            "message": "Laya tool installed successfully.",
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            "status": "error",
-            "message": "Installation timed out after 300 seconds.",
-        }
-    except Exception as exc:
-        logger.error("Exception installing Laya: %s", exc)
-        return {
-            "status": "error",
-            "message": f"Installation error: {exc}",
-        }
+
+        cmd = [
+            uv_bin,
+            "tool",
+            "install",
+            "--force",
+            "--with",
+            "uvicorn",
+            "--with",
+            "fastapi",
+            LAYA_PACKAGE_SPEC,
+        ]
+        logger.info("Installing Laya tool via: %s", " ".join(cmd))
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=300.0,
+            )
+            if proc.returncode != 0:
+                # Surfacing install/stderr detail is deliberate diagnostics UX for the
+                # user fixing their own install; the py/stack-trace-exposure alerts on
+                # this path are reviewed and intentionally left open:
+                # docs/architecture/codeql-accepted-findings.md §3.
+                err_msg = proc.stderr.strip() or proc.stdout.strip() or f"Process exited with code {proc.returncode}"
+                logger.error("Failed to install Laya uv tool: %s", err_msg)
+                return {
+                    "status": "error",
+                    "message": f"Installation failed: {err_msg}",
+                }
+            logger.info("Successfully installed Laya uv tool.")
+            return {
+                "status": "success",
+                "message": "Laya tool installed successfully.",
+            }
+        except subprocess.TimeoutExpired:
+            return {
+                "status": "error",
+                "message": "Installation timed out after 300 seconds.",
+            }
+        except Exception as exc:
+            logger.error("Exception installing Laya: %s", exc)
+            return {
+                "status": "error",
+                "message": f"Installation error: {exc}",
+            }
+    finally:
+        _laya_install_lock.release()
 
 
 def start_laya_daemon(port: int = 8005) -> dict[str, Any]:
@@ -470,7 +624,18 @@ def start_laya_daemon(port: int = 8005) -> dict[str, Any]:
     if laya_bin:
         cmd = [laya_bin]
     else:
-        cmd = [uv_bin, "tool", "run", "laya-serve"]
+        cmd = [
+            uv_bin,
+            "tool",
+            "run",
+            "--from",
+            LAYA_PACKAGE_SPEC,
+            "--with",
+            "uvicorn",
+            "--with",
+            "fastapi",
+            "laya-serve",
+        ]
 
     env = os.environ.copy()
     env["LAYA_HOST"] = "127.0.0.1"
@@ -478,9 +643,17 @@ def start_laya_daemon(port: int = 8005) -> dict[str, Any]:
     env["LAYA_MODELS"] = "english"
     device = resolve_laya_device()
     env["LAYA_DEVICE"] = device
-    local_bin = str(Path.home() / ".local" / "bin")
-    if local_bin not in env.get("PATH", ""):
-        env["PATH"] = f"{local_bin}{os.pathsep}{env.get('PATH', '')}"
+    path_entries: list[str] = []
+    for entry in [get_uv_tool_bin_dir(), *_fallback_bin_dirs()]:
+        entry_str = str(entry)
+        if entry_str and entry_str not in path_entries:
+            path_entries.append(entry_str)
+    current_path = env.get("PATH", "")
+    path_parts = current_path.split(os.pathsep) if current_path else []
+    for entry_str in reversed(path_entries):
+        if entry_str not in path_parts:
+            path_parts.insert(0, entry_str)
+    env["PATH"] = os.pathsep.join(path_parts)
 
     with _daemon_lock:
         if _managed_process is not None and _managed_process.poll() is None:

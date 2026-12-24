@@ -173,9 +173,12 @@ The verification system supports both cloud-based execution and local, privacy-f
    - **`upstage/solar-decide`**: 524k context window, handling lengthy methodological sections.
    - **Fallback & Resilience**: Automatic single-retry with 250ms backoff on HTTP 429 rate limits, and seamless fallback to OpenRouter chat completions (`POST /api/v1/chat/completions`) with JSON schema extraction on HTTP 404 from the alpha endpoint. Timeouts, HTTP 5xx, or network failures fail open cleanly (`support_probability = None`), preserving citation tokens.
 2. **Local Laya Engine (`zocrates/rag/decision_service.py`)**:
-   - Executes locally as an isolated tool environment managed via `uv`:  
-     `uv tool install --with uvicorn --with fastapi laya`
-   - Spawns background daemon `laya-serve` listening on loopback (`127.0.0.1:8005`).
+   - Executes locally as an isolated, pinned `uv` tool environment (`LAYA_PINNED_VERSION = "0.6.0"`, `LAYA_PACKAGE_SPEC = "laya==0.6.0"`):
+     `uv tool install --force --with uvicorn --with fastapi laya==0.6.0`
+   - **Cross-Platform Path Resolution**: Resolves the uv tool root and executable bin directory dynamically via `uv tool dir` / `uv tool dir --bin` with short fail-open timeouts, falling back to XDG paths on Linux (`$XDG_DATA_HOME/uv/tools`, `$XDG_BIN_HOME` or `~/.local/bin`, `~/.cargo/bin`), Homebrew/`/usr/local/bin` additions on macOS, and `%APPDATA%/uv/tools` / `%USERPROFILE%/.local/bin` with `.exe` names on Windows. `find_laya_serve_binary()` prefers the uv-managed binary over standalone PATH copies; `find_laya_python()` checks the tool venv (`bin/python3|python`, `Scripts/python.exe`) and falls back to shebang parsing.
+   - **Daemon Launch**: Spawns background daemon `laya-serve` listening on loopback (`127.0.0.1:8005`), injecting the resolved uv bin directory into `PATH`. When no binary is found, falls back to `uv tool run --from laya==0.6.0 --with uvicorn --with fastapi laya-serve`.
+   - **Version Introspection & Status Fields**: `parse_laya_tool_list_version()` parses the `laya v<version>` line from `uv tool list`. `GET /llm/decision_tool/status` exposes backward-compatible fields `installed_version`, `pinned_version`, `install_source` (`"uv_tool"` | `"standalone"` | `"none"`), and `needs_update` (true only for uv-managed installs whose version differs from `0.6.0`). Standalone binaries report `install_source="standalone"`, `installed_version=None`, `needs_update=False` and are never auto-updated.
+   - **Preferences Update Action**: When `needs_update` is true for a `uv_tool` install, the Zotero Preferences UI shows an update status pill (`⬆ Update available (v<installed> → v< pinned>)`) and an `⬆ Update Laya to 0.6.0` button. Clicking it performs `stop` (only if the server is running) → `install` → `start`, then refreshes status; fresh installs keep the existing install-only flow.
    - **Backend Port Collision Guard**: `start_laya_daemon` queries `get_backend_port()` and rejects launch if the daemon port collides with the active Zocrates backend server.
    - **Strict Signature Health Probes (`check_laya_running`)**: Verifies `GET /health` returns HTTP 200 with JSON confirming `"status": "ok"` and genuine Laya runtime descriptors (`"device"`, `"loaded"`, `"checkpoint_devices"`, or `"cpu_fallbacks"`), with fallback verification on `GET /openapi.json`.
    - **Non-Invasive Daemon Management (`stop_laya_daemon`)**: Tracks spawned processes via `_managed_process` and `<zotero-data-dir>/zocrates-data/laya.pid`. Eliminates blind port kills, verifying target processes via `psutil` using strict token matching (`_is_laya_process`) and listening socket state (`_process_is_on_port`) to protect unrelated developer processes.
@@ -323,7 +326,7 @@ All verification parameters follow Zocrates' Single Source of Truth architecture
    - Config parameters are seeded on initial creation and backfilled atomically under file lock in `zocrates/config.py`.
 2. **Zotero Preferences UI (`preferences.xhtml` & `preferences.js`)**:
    - Includes a dedicated expandable card drawer: **"Citation Verification (Decision Models)"**.
-   - **Controls**: Master toggle checkbox, provider select dropdown, remote model selector (with privacy advisory), Laya local server URL and port configuration, probability threshold numerical stepper ($0.50$ to $0.95$ in $0.05$ increments), and local daemon start/stop controls.
+   - **Controls**: Master toggle checkbox, provider select dropdown, remote model selector (with privacy advisory), Laya local server URL and port configuration, probability threshold numerical stepper ($0.50$ to $0.95$ in $0.05$ increments), and local daemon install/update, start/stop controls.
    - **Connection Testing**: `⚡ Test Decision Connection` button invokes `POST /llm/test_decision_model`, validating end-to-end connectivity with live latency and sample probability reporting.
 
 ### 4.7 Decision Model Telemetry & Observability
