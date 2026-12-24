@@ -1738,6 +1738,721 @@ async function runTests() {
     assert.ok(pill.textContent.includes("Running (CPU)"));
   });
 
+  // Test 26b: checkLayaStatus surfaces uv tool update available pill and button
+  await testAsync("checkLayaStatus: shows update pill and update button for outdated uv_tool install", async () => {
+    resetSpies();
+
+    const pill = env.document.getElementById("laya-status-pill");
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const startBtn = env.document.getElementById("start-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+
+    fetchHandler = async (url) => {
+      if (String(url).includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+
+    providerSelect.value = "local_laya";
+    providerSelect.dispatchEvent("change");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.ok(pill.textContent.includes("Update available"), "Pill must announce update availability");
+    assert.ok(pill.textContent.includes("v0.5.0"), "Pill must show installed version");
+    assert.ok(pill.textContent.includes("v0.6.0"), "Pill must show pinned version");
+    assert.strictEqual(installBtn.style.display, "inline-block", "Update button must be visible");
+    assert.ok(installBtn.textContent.includes("Update Laya to 0.6.0"), "Button label must name pinned version");
+    assert.strictEqual(startBtn.style.display, "inline-block");
+  });
+
+  // Test 26c: standalone installs never show an update action
+  await testAsync("checkLayaStatus: standalone install shows no update action", async () => {
+    resetSpies();
+
+    const pill = env.document.getElementById("laya-status-pill");
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const startBtn = env.document.getElementById("start-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+
+    fetchHandler = async (url) => {
+      if (String(url).includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "standalone",
+            installed_version: null,
+            pinned_version: "0.6.0",
+            needs_update: false,
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
+    };
+
+    providerSelect.value = "local_laya";
+    providerSelect.dispatchEvent("change");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.ok(!pill.textContent.includes("Update available"), "Standalone must not show update pill");
+    assert.strictEqual(installBtn.style.display, "none", "Standalone must not show update button");
+    assert.strictEqual(startBtn.style.display, "inline-block");
+  });
+
+  // Test 26d: update flow while server is running stops -> installs -> starts -> refreshes
+  await testAsync("installLayaBtn click: update flow stops running server, installs, starts, refreshes status", async () => {
+    resetSpies();
+
+    const pill = env.document.getElementById("laya-status-pill");
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    let installedVersion = "0.5.0";
+    let serverRunning = true;
+
+    const statusPayload = () => ({
+      status: "success",
+      tool_installed: true,
+      server_running: serverRunning,
+      active_device: "CPU",
+      install_source: "uv_tool",
+      installed_version: installedVersion,
+      pinned_version: "0.6.0",
+      needs_update: installedVersion !== "0.6.0",
+    });
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return { ok: true, status: 200, json: async () => statusPayload() };
+      }
+      if (urlStr.includes("/llm/decision_tool/stop")) {
+        serverRunning = false;
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        installedVersion = "0.6.0";
+        return { ok: true, status: 200, json: async () => ({ status: "success", message: "Laya tool installed successfully." }) };
+      }
+      if (urlStr.includes("/llm/decision_tool/start")) {
+        serverRunning = true;
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    fetchHandler = actionHandler;
+    providerSelect.value = "local_laya";
+    providerSelect.dispatchEvent("change");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.ok(pill.textContent.includes("Update available"));
+    assert.strictEqual(installBtn.style.display, "inline-block");
+    assert.ok(installBtn.textContent.includes("Update Laya to 0.6.0"));
+    resetSpies();
+    fetchHandler = actionHandler;
+
+    installBtn.dispatchEvent("click");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+    const stopIdx = calledPaths.indexOf("/llm/decision_tool/stop");
+    const installIdx = calledPaths.indexOf("/llm/decision_tool/install");
+    const startIdx = calledPaths.indexOf("/llm/decision_tool/start");
+    const statusIdx = calledPaths.lastIndexOf("/llm/decision_tool/status");
+    assert.ok(stopIdx !== -1, "Running server must be stopped before update");
+    assert.ok(installIdx !== -1, "Update must call install endpoint");
+    assert.ok(startIdx !== -1, "Update must call start endpoint");
+    assert.ok(stopIdx < installIdx && installIdx < startIdx && startIdx < statusIdx, "Update order must be stop -> install -> start -> status");
+    assert.strictEqual(installBtn.style.display, "none", "Update button hides after upgrading to pinned version");
+    assert.ok(pill.textContent.includes("Running (CPU)"));
+  });
+
+  // Test 26e: update flow skips stop when server is not running
+  await testAsync("installLayaBtn click: update flow skips stop when server is offline", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    let installedVersion = "0.5.0";
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: installedVersion,
+            pinned_version: "0.6.0",
+            needs_update: installedVersion !== "0.6.0",
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        installedVersion = "0.6.0";
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    fetchHandler = actionHandler;
+    providerSelect.value = "local_laya";
+    providerSelect.dispatchEvent("change");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    resetSpies();
+    fetchHandler = actionHandler;
+
+    installBtn.dispatchEvent("click");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+    assert.strictEqual(calledPaths.includes("/llm/decision_tool/stop"), false, "Offline update must not call stop");
+    assert.ok(calledPaths.includes("/llm/decision_tool/install"));
+    assert.ok(calledPaths.includes("/llm/decision_tool/start"));
+  });
+
+  // Test 26e2: update flow aborts when stop endpoint returns status error
+  await testAsync("installLayaBtn click: update flow aborts when stop returns HTTP 200 status error", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: true,
+            active_device: "CPU",
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/stop")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "error", message: "Failed to stop server: port 8005 busy" }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/stop"), "Stop must be attempted");
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/install"), false, "Install must not run after failed stop");
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false, "Start must not run after failed stop");
+      assert.ok(
+        alerts.some((m) => m.includes("Failed to stop server: port 8005 busy")),
+        "Failed stop must surface a clear failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e3: update flow aborts when server is still running after stop
+  await testAsync("installLayaBtn click: update flow aborts when server stays running after stop", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: true,
+            active_device: "CPU",
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/stop")) {
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/stop"), "Stop must be attempted");
+      assert.ok(calledPaths.includes("/llm/decision_tool/status"), "Status must be verified after stop");
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/install"), false, "Install must not run while server still running");
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false, "Start must not run while server still running");
+      assert.ok(
+        alerts.some((m) => m.includes("could not verify the local Laya server stopped")),
+        "Still-running server must surface a clear failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e4: update flow surfaces failed start response instead of ignoring it
+  await testAsync("installLayaBtn click: update flow surfaces failed start response", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+    let installedVersion = "0.5.0";
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: installedVersion,
+            pinned_version: "0.6.0",
+            needs_update: installedVersion !== "0.6.0",
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        installedVersion = "0.6.0";
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      if (urlStr.includes("/llm/decision_tool/start")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "error", message: "Daemon exited with code 1" }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/install"), "Install must run");
+      assert.ok(calledPaths.includes("/llm/decision_tool/start"), "Start must be attempted");
+      assert.ok(
+        alerts.some((m) => m.includes("could not start") && m.includes("Daemon exited with code 1")),
+        "Failed start must surface a clear failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e5: update flow aborts when install returns HTTP 200 status error
+  await testAsync("installLayaBtn click: update flow aborts on explicit install status error", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "error", message: "Install failed: network timeout" }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/install"));
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false, "Start must not run after failed install");
+      assert.ok(
+        alerts.some((m) => m.includes("Install failed: network timeout")),
+        "Failed install must surface its error message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e6: malformed HTTP 200 install response aborts before start
+  await testAsync("installLayaBtn click: update flow rejects malformed HTTP 200 install response", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            throw new Error("Unexpected token < in JSON");
+          },
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false, "Start must not run on malformed install response");
+      assert.ok(
+        alerts.some((m) => m.includes("Laya tool installation failed.")),
+        "Malformed install response must surface fallback failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e7: empty {} HTTP 200 install response aborts before start
+  await testAsync("installLayaBtn click: update flow rejects empty HTTP 200 install response", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      resetSpies();
+      fetchHandler = actionHandler;
+
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false, "Start must not run on empty install response");
+      assert.ok(
+        alerts.some((m) => m.includes("Laya tool installation failed.")),
+        "Empty install response must surface fallback failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26e8: malformed/empty HTTP 200 start responses surface failure
+  await testAsync("installLayaBtn click: update flow rejects malformed and empty HTTP 200 start responses", async () => {
+    resetSpies();
+
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    const alerts = [];
+    const prevAlert = global.alert;
+    global.alert = (msg) => alerts.push(String(msg));
+    let startBodyMode = "empty";
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            tool_installed: true,
+            server_running: false,
+            install_source: "uv_tool",
+            installed_version: "0.5.0",
+            pinned_version: "0.6.0",
+            needs_update: true,
+          }),
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      if (urlStr.includes("/llm/decision_tool/start")) {
+        if (startBodyMode === "malformed") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => {
+              throw new Error("Unexpected end of JSON input");
+            },
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    try {
+      fetchHandler = actionHandler;
+      providerSelect.value = "local_laya";
+      providerSelect.dispatchEvent("change");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      // Subcase 1: empty {} start response
+      resetSpies();
+      fetchHandler = actionHandler;
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      let calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/install"));
+      assert.ok(calledPaths.includes("/llm/decision_tool/start"));
+      assert.ok(
+        alerts.some((m) => m.includes("could not start") && m.includes("Failed to start the updated Laya server.")),
+        "Empty start response must surface fallback failure message"
+      );
+
+      // Subcase 2: malformed (invalid JSON) start response
+      alerts.length = 0;
+      startBodyMode = "malformed";
+      resetSpies();
+      fetchHandler = actionHandler;
+      installBtn.dispatchEvent("click");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+      assert.ok(calledPaths.includes("/llm/decision_tool/install"));
+      assert.ok(calledPaths.includes("/llm/decision_tool/start"));
+      assert.ok(
+        alerts.some((m) => m.includes("could not start") && m.includes("Failed to start the updated Laya server.")),
+        "Malformed start response must surface fallback failure message"
+      );
+    } finally {
+      global.alert = prevAlert;
+    }
+  });
+
+  // Test 26f: fresh install still only installs and refreshes
+  await testAsync("installLayaBtn click: fresh install calls install then refreshes status", async () => {
+    resetSpies();
+
+    const pill = env.document.getElementById("laya-status-pill");
+    const installBtn = env.document.getElementById("install-laya-btn");
+    const providerSelect = env.document.getElementById("verification-provider-select");
+    let installed = false;
+
+    const actionHandler = async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), options });
+      const urlStr = String(url);
+      if (urlStr.includes("/llm/decision_tool/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            installed
+              ? {
+                  status: "success",
+                  tool_installed: true,
+                  server_running: false,
+                  install_source: "uv_tool",
+                  installed_version: "0.6.0",
+                  pinned_version: "0.6.0",
+                  needs_update: false,
+                }
+              : {
+                  status: "success",
+                  tool_installed: false,
+                  server_running: false,
+                  uv_available: true,
+                  install_source: "none",
+                  installed_version: null,
+                  pinned_version: "0.6.0",
+                  needs_update: false,
+                },
+        };
+      }
+      if (urlStr.includes("/llm/decision_tool/install")) {
+        installed = true;
+        return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ status: "success" }) };
+    };
+
+    fetchHandler = actionHandler;
+    providerSelect.value = "local_laya";
+    providerSelect.dispatchEvent("change");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    assert.ok(pill.textContent.includes("Not Installed"));
+    assert.strictEqual(installBtn.style.display, "inline-block");
+    assert.ok(installBtn.textContent.includes("Install Laya"));
+    resetSpies();
+    fetchHandler = actionHandler;
+
+    installBtn.dispatchEvent("click");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const calledPaths = fetchCalls.map((c) => new URL(c.url).pathname);
+    assert.strictEqual(calledPaths.includes("/llm/decision_tool/stop"), false);
+    assert.strictEqual(calledPaths.includes("/llm/decision_tool/start"), false);
+    assert.ok(calledPaths.includes("/llm/decision_tool/install"));
+    assert.ok(calledPaths.includes("/llm/decision_tool/status"));
+  });
+
   // Test 27: decision model metadata box rendering, context, modalities, and input-only pricing
   await testAsync("decision model metadata box: renders modalities, context, and input-only pricing", async () => {
     resetSpies();

@@ -238,7 +238,7 @@ with a warning.
 - **Type**: `bool`
 - **Default**: `false`
 
-Enable Datalab cross-page table/paragraph stitching (requires `datalab-python-sdk>=0.10.0`).
+Enable Datalab cross-page table/paragraph stitching (requires `datalab-python-sdk>=0.19.1`).
 
 ### `datalab_non_pdf_fallback`
 

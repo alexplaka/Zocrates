@@ -358,6 +358,7 @@ function initZocratesPreferences() {
   let rawDecisionModels = [];
   let _layaPollTimer = null;
   let _layaPollAttempts = 0;
+  let _layaStatusData = null;
   let rawDoclingAssessment = null;
   let activeChipFilter = "all";
   let savedLlmProvider = "openrouter_llm";
@@ -3717,6 +3718,46 @@ function initZocratesPreferences() {
     updateCatalogMissingNotices();
   }
 
+  function applyLayaInstallButton(visible, label) {
+    if (!installLayaBtn) return;
+    if (label) installLayaBtn.textContent = label;
+    installLayaBtn.style.display = visible ? "inline-block" : "none";
+    installLayaBtn.disabled = false;
+  }
+
+  async function parseLayaActionResponse(res, fallbackMessage) {
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch (err) {
+      payload = null;
+    }
+    const status = payload && typeof payload === "object" && typeof payload.status === "string"
+      ? payload.status.toLowerCase()
+      : "";
+    if (!res.ok) {
+      const detail = payload && typeof payload === "object" ? (payload.message || payload.detail) : null;
+      return { ok: false, message: detail || `${fallbackMessage} (HTTP ${res.status})` };
+    }
+    if (!payload || typeof payload !== "object") {
+      return { ok: false, message: fallbackMessage };
+    }
+    if (status === "error" || status === "failed") {
+      const detail = payload.message || payload.detail;
+      return { ok: false, message: detail || fallbackMessage };
+    }
+    if (status !== "success") {
+      return { ok: false, message: fallbackMessage };
+    }
+    return { ok: true, payload };
+  }
+
+  function layaUpdatePillLabel(data) {
+    const installed = data.installed_version || "?";
+    const pinned = data.pinned_version || "0.6.0";
+    return `⬆ Update available (v${installed} → v${pinned})`;
+  }
+
   async function checkLayaStatus() {
     if (!layaStatusPill) return;
 
@@ -3729,6 +3770,12 @@ function initZocratesPreferences() {
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json();
+      _layaStatusData = data;
+      const updateAvailable = Boolean(data.needs_update && data.install_source === "uv_tool");
+      const pinnedVersion = data.pinned_version || "0.6.0";
+      const installLabel = updateAvailable
+        ? `⬆ Update Laya to ${pinnedVersion}`
+        : "⚡ Install Laya (uv tool)";
 
       if (data.server_running) {
         if (_layaPollTimer) {
@@ -3738,9 +3785,14 @@ function initZocratesPreferences() {
         _layaPollAttempts = 0;
         const activeDev = data.active_device || "online";
         const devLabel = activeDev.toLowerCase() === "cpu" ? "CPU" : activeDev;
-        layaStatusPill.textContent = `● Running (${devLabel})`;
-        layaStatusPill.className = "zc-badge zc-badge-online";
-        if (installLayaBtn) installLayaBtn.style.display = "none";
+        if (updateAvailable) {
+          layaStatusPill.textContent = layaUpdatePillLabel(data);
+          layaStatusPill.className = "zc-badge zc-badge-checking";
+        } else {
+          layaStatusPill.textContent = `● Running (${devLabel})`;
+          layaStatusPill.className = "zc-badge zc-badge-online";
+        }
+        applyLayaInstallButton(updateAvailable, installLabel);
         if (startLayaBtn) {
           startLayaBtn.style.display = "none";
           startLayaBtn.disabled = false;
@@ -3756,7 +3808,7 @@ function initZocratesPreferences() {
           startLayaBtn.style.display = "inline-block";
           startLayaBtn.disabled = true;
         }
-        if (installLayaBtn) installLayaBtn.style.display = "none";
+        applyLayaInstallButton(false, installLabel);
         if (stopLayaBtn) stopLayaBtn.style.display = "none";
         if (_layaPollTimer) {
           clearTimeout(_layaPollTimer);
@@ -3781,9 +3833,14 @@ function initZocratesPreferences() {
           _layaPollTimer = null;
         }
         _layaPollAttempts = 0;
-        layaStatusPill.textContent = "● Offline";
-        layaStatusPill.className = "zc-badge zc-badge-offline";
-        if (installLayaBtn) installLayaBtn.style.display = "none";
+        if (updateAvailable) {
+          layaStatusPill.textContent = layaUpdatePillLabel(data);
+          layaStatusPill.className = "zc-badge zc-badge-checking";
+        } else {
+          layaStatusPill.textContent = "● Offline";
+          layaStatusPill.className = "zc-badge zc-badge-offline";
+        }
+        applyLayaInstallButton(updateAvailable, installLabel);
         if (startLayaBtn) {
           startLayaBtn.style.display = "inline-block";
           startLayaBtn.disabled = false;
@@ -3797,10 +3854,7 @@ function initZocratesPreferences() {
         _layaPollAttempts = 0;
         layaStatusPill.textContent = "○ Not Installed";
         layaStatusPill.className = "zc-badge";
-        if (installLayaBtn) {
-          installLayaBtn.style.display = "inline-block";
-          installLayaBtn.disabled = false;
-        }
+        applyLayaInstallButton(true, installLabel);
         if (startLayaBtn) startLayaBtn.style.display = "none";
         if (stopLayaBtn) stopLayaBtn.style.display = "none";
       } else {
@@ -3811,11 +3865,12 @@ function initZocratesPreferences() {
         _layaPollAttempts = 0;
         layaStatusPill.textContent = "⚠ uv Not Found";
         layaStatusPill.className = "zc-badge zc-badge-offline";
-        if (installLayaBtn) installLayaBtn.style.display = "none";
+        applyLayaInstallButton(false, installLabel);
         if (startLayaBtn) startLayaBtn.style.display = "none";
         if (stopLayaBtn) stopLayaBtn.style.display = "none";
       }
     } catch (err) {
+      _layaStatusData = null;
       if (_layaPollTimer) {
         clearTimeout(_layaPollTimer);
         _layaPollTimer = null;
@@ -4003,18 +4058,85 @@ function initZocratesPreferences() {
   if (installLayaBtn) {
     installLayaBtn.addEventListener("click", async () => {
       installLayaBtn.disabled = true;
+      const backendUrl = getBackendUrl();
+      const data = _layaStatusData || {};
+      const isUpdate = Boolean(data.needs_update && data.install_source === "uv_tool");
+
+      if (isUpdate) {
+        if (_layaPollTimer) {
+          clearTimeout(_layaPollTimer);
+          _layaPollTimer = null;
+        }
+        _layaPollAttempts = 0;
+        try {
+          if (data.server_running) {
+            if (layaStatusPill) {
+              layaStatusPill.textContent = "⏳ Stopping server...";
+              layaStatusPill.className = "zc-badge zc-badge-checking";
+            }
+            const stopRes = await fetch(`${backendUrl}/llm/decision_tool/stop`, { method: "POST", headers: getAuthHeaders() });
+            const stopResult = await parseLayaActionResponse(stopRes, "Failed to stop the running Laya server.");
+            if (!stopResult.ok) {
+              alert(`Laya update aborted: ${stopResult.message}`);
+              await checkLayaStatus();
+              return;
+            }
+            const verifyRes = await fetch(`${backendUrl}/llm/decision_tool/status`, { headers: getAuthHeaders() });
+            let verifyData = null;
+            try {
+              verifyData = verifyRes.ok ? await verifyRes.json() : null;
+            } catch (err) {
+              verifyData = null;
+            }
+            if (!verifyData || typeof verifyData.server_running === "undefined" || verifyData.server_running) {
+              alert("Laya update aborted: could not verify the local Laya server stopped before installing.");
+              await checkLayaStatus();
+              return;
+            }
+          }
+          if (layaStatusPill) {
+            layaStatusPill.textContent = `⏳ Updating Laya to ${data.pinned_version || "0.6.0"}...`;
+            layaStatusPill.className = "zc-badge zc-badge-checking";
+          }
+          const res = await fetch(`${backendUrl}/llm/decision_tool/install`, { method: "POST", headers: getAuthHeaders() });
+          const installResult = await parseLayaActionResponse(res, "Laya tool installation failed.");
+          if (!installResult.ok) {
+            alert(`Laya update failed: ${installResult.message}`);
+            await checkLayaStatus();
+            return;
+          }
+          if (layaStatusPill) {
+            layaStatusPill.textContent = "⏳ Starting updated Laya server...";
+            layaStatusPill.className = "zc-badge zc-badge-checking";
+          }
+          const startRes = await fetch(`${backendUrl}/llm/decision_tool/start`, { method: "POST", headers: getAuthHeaders() });
+          const startResult = await parseLayaActionResponse(startRes, "Failed to start the updated Laya server.");
+          if (!startResult.ok) {
+            alert(`Laya update failed: updated Laya was installed but could not start: ${startResult.message}`);
+            await checkLayaStatus();
+            return;
+          }
+          await checkLayaStatus();
+        } catch (err) {
+          alert(`Update request error: ${err.message}`);
+          await checkLayaStatus();
+        } finally {
+          installLayaBtn.disabled = false;
+        }
+        return;
+      }
+
       if (layaStatusPill) {
         layaStatusPill.textContent = "⏳ Installing Laya (~1.6GB)...";
         layaStatusPill.className = "zc-badge zc-badge-checking";
       }
-      const backendUrl = getBackendUrl();
       try {
         const res = await fetch(`${backendUrl}/llm/decision_tool/install`, { method: "POST", headers: getAuthHeaders() });
-        const data = await res.json();
-        if (res.ok && data.status === "success") {
+        const resData = await res.json();
+        if (res.ok && resData.status === "success") {
           await checkLayaStatus();
         } else {
-          alert(`Laya installation failed: ${data.message || "Unknown error"}`);
+          alert(`Laya installation failed: ${resData.message || "Unknown error"}`);
           await checkLayaStatus();
         }
       } catch (err) {

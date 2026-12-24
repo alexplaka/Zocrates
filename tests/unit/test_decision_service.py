@@ -11,14 +11,21 @@ from fastapi.testclient import TestClient
 from zocrates.config import get_auth_token
 from zocrates.fast_api_app import app
 from zocrates.rag.decision_service import (
+    LAYA_PACKAGE_SPEC,
+    LAYA_PINNED_VERSION,
     _is_laya_process,
     _process_is_on_port,
     check_laya_running,
+    find_laya_python,
+    find_laya_serve_binary,
     find_uv_binary,
     get_decision_tool_status,
+    get_uv_tool_bin_dir,
+    get_uv_tool_dir,
     install_laya_tool,
     is_laya_installed,
     is_uv_available,
+    parse_laya_tool_list_version,
     start_laya_daemon,
     stop_laya_daemon,
     test_decision_model_connectivity as service_test_connectivity,
@@ -197,9 +204,12 @@ def test_get_decision_tool_status():
     with (
         patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
         patch("zocrates.rag.decision_service.is_laya_installed", return_value=True),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value="0.6.0"),
         patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
     ):
-        status = get_decision_tool_status()
+        status = get_decision_tool_status(config={})
         assert status["status"] == "success"
         assert status["uv_available"] is True
         assert status["tool_installed"] is True
@@ -215,10 +225,13 @@ def test_get_decision_tool_status_daemon_starting():
     with (
         patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
         patch("zocrates.rag.decision_service.is_laya_installed", return_value=True),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value="0.6.0"),
         patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
         patch("zocrates.rag.decision_service._managed_process", mock_proc),
     ):
-        status = get_decision_tool_status()
+        status = get_decision_tool_status(config={})
         assert status["server_running"] is False
         assert status["daemon_managed"] is True
         assert status["daemon_starting"] is True
@@ -688,3 +701,380 @@ def test_stop_laya_daemon_pid_port_mismatch_ignored(tmp_path):
         # The pid/port files for port 8006 are preserved
         assert pid_file.exists()
         assert port_file.exists()
+
+
+def test_parse_laya_tool_list_version_parses_laya_line_precisely():
+    """Verify parse_laya_tool_list_version reads the laya version and ignores other tools."""
+    stdout = "arize-phoenix v23.0.0\n- phoenix\nlaya v0.6.0\n- laya\n- laya-serve\n"
+    assert parse_laya_tool_list_version(stdout) == "0.6.0"
+    assert parse_laya_tool_list_version("laya v0.5.2\n- laya-serve\n") == "0.5.2"
+    assert parse_laya_tool_list_version("laya 0.4.0\n") == "0.4.0"
+    assert parse_laya_tool_list_version("layafoo v9.9.9\n") is None
+    assert parse_laya_tool_list_version("laya\n- laya-serve\n") is None
+    assert parse_laya_tool_list_version("") is None
+
+
+def test_get_decision_tool_status_version_fields(tmp_path):
+    """Verify installed_version/pinned_version/install_source/needs_update across install states."""
+    assert LAYA_PINNED_VERSION == "0.6.0"
+    assert LAYA_PACKAGE_SPEC == "laya==0.6.0"
+
+    # 1. Outdated uv_tool install -> needs_update True
+    with (
+        patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
+        patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.is_laya_installed", return_value=True),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value="0.5.0"),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+    ):
+        status = get_decision_tool_status(config={})
+        assert status["install_source"] == "uv_tool"
+        assert status["installed_version"] == "0.5.0"
+        assert status["pinned_version"] == "0.6.0"
+        assert status["needs_update"] is True
+
+    # 2. Current uv_tool install -> needs_update False
+    with (
+        patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
+        patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.is_laya_installed", return_value=True),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value="0.6.0"),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+    ):
+        status = get_decision_tool_status(config={})
+        assert status["install_source"] == "uv_tool"
+        assert status["installed_version"] == "0.6.0"
+        assert status["pinned_version"] == "0.6.0"
+        assert status["needs_update"] is False
+
+    # 3. Standalone binary -> standalone source, no version, never needs_update
+    with (
+        patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
+        patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.is_laya_installed", return_value=True),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value=None),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+    ):
+        status = get_decision_tool_status(config={})
+        assert status["install_source"] == "standalone"
+        assert status["installed_version"] is None
+        assert status["pinned_version"] == "0.6.0"
+        assert status["needs_update"] is False
+
+    # 4. Not installed -> none
+    with (
+        patch("zocrates.rag.decision_service.is_uv_available", return_value=True),
+        patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("zocrates.rag.decision_service.is_laya_installed", return_value=False),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess")),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+    ):
+        status = get_decision_tool_status(config={})
+        assert status["install_source"] == "none"
+        assert status["installed_version"] is None
+        assert status["pinned_version"] == "0.6.0"
+        assert status["needs_update"] is False
+
+
+def test_no_uv_standalone_not_classified_as_uv_tool(tmp_path):
+    """Without positive uv metadata, PATH standalone stays standalone with no uv precedence."""
+    standalone = tmp_path / "path-bin" / "laya-serve"
+    standalone.parent.mkdir()
+    standalone.write_text("#!/bin/sh\n", encoding="utf-8")
+    fallback_bin = tmp_path / "xdg-bin"
+    fallback_bin.mkdir()
+    (fallback_bin / "laya-serve").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "linux"),
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("zocrates.rag.decision_service.load_zocrates_config", side_effect=AssertionError("unexpected config read")),
+        patch("zocrates.rag.decision_service.check_laya_running", return_value=False),
+        patch("shutil.which", return_value=str(standalone)),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess in standalone mode")),
+        patch.dict(
+            "os.environ",
+            {"XDG_BIN_HOME": str(fallback_bin), "XDG_DATA_HOME": str(tmp_path / "xdg-data")},
+            clear=True,
+        ),
+    ):
+        # PATH standalone must win; an executable in the fallback bin dir is not uv evidence
+        assert find_laya_serve_binary() == str(standalone)
+        status = get_decision_tool_status(config={})
+        assert status["install_source"] == "standalone"
+        assert status["installed_version"] is None
+        assert status["pinned_version"] == "0.6.0"
+        assert status["needs_update"] is False
+
+
+def test_install_laya_tool_pins_version_with_force():
+    """Verify install_laya_tool runs uv tool install --force ... laya==0.6.0."""
+    completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value="/bin/uv"),
+        patch("subprocess.run", return_value=completed) as mock_run,
+    ):
+        res = install_laya_tool()
+        assert res["status"] == "success"
+        cmd = mock_run.call_args.args[0]
+        assert cmd == [
+            "/bin/uv",
+            "tool",
+            "install",
+            "--force",
+            "--with",
+            "uvicorn",
+            "--with",
+            "fastapi",
+            "laya==0.6.0",
+        ]
+
+
+def test_install_laya_tool_concurrent_call_fails_fast():
+    """Verify a concurrent install call is rejected while another install holds the lock."""
+    import zocrates.rag.decision_service as ds
+
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value="/bin/uv") as mock_find,
+        patch("subprocess.run") as mock_run,
+    ):
+        assert ds._laya_install_lock.acquire(blocking=False)
+        try:
+            res = install_laya_tool()
+        finally:
+            ds._laya_install_lock.release()
+        assert res["status"] == "error"
+        assert "already in progress" in res["message"]
+        mock_find.assert_not_called()
+        mock_run.assert_not_called()
+
+
+def test_uv_tool_dir_dynamic_query_and_fallbacks(tmp_path):
+    """Verify dynamic `uv tool dir` resolution and POSIX fallbacks."""
+    fake_home = tmp_path / "home"
+    # Dynamic tool dir query
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value="/bin/uv"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=f"{tmp_path}/uv/tools\n", stderr=""),
+        ) as mock_run,
+    ):
+        assert get_uv_tool_dir() == tmp_path / "uv" / "tools"
+        assert mock_run.call_args.args[0] == ["/bin/uv", "tool", "dir"]
+
+    # Dynamic tool bin dir query
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value="/bin/uv"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch(
+            "subprocess.run",
+            return_value=subprocess.CompletedProcess(args=[], returncode=0, stdout=f"{tmp_path}/uv/bin\n", stderr=""),
+        ) as mock_run,
+    ):
+        assert get_uv_tool_bin_dir() == tmp_path / "uv" / "bin"
+        assert mock_run.call_args.args[0] == ["/bin/uv", "tool", "dir", "--bin"]
+
+    # Linux fallbacks from XDG env vars when uv is unavailable
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("sys.platform", "linux"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+        patch.dict(
+            "os.environ",
+            {"XDG_DATA_HOME": str(tmp_path / "xdg-data"), "XDG_BIN_HOME": str(tmp_path / "xdg-bin")},
+            clear=False,
+        ),
+    ):
+        assert get_uv_tool_dir() == tmp_path / "xdg-data" / "uv" / "tools"
+        assert get_uv_tool_bin_dir() == tmp_path / "xdg-bin"
+
+    # Linux default ~/.local paths when XDG vars are unset
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("sys.platform", "linux"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+        patch.dict("os.environ", {}, clear=True),
+    ):
+        assert get_uv_tool_dir() == fake_home / ".local" / "share" / "uv" / "tools"
+        assert get_uv_tool_bin_dir() == fake_home / ".local" / "bin"
+
+
+def test_uv_tool_path_fallbacks_macos_and_windows(tmp_path):
+    """Verify macOS and Windows fallback directories and executable naming."""
+    import zocrates.rag.decision_service as ds
+
+    fake_home = tmp_path / "home"
+    # macOS: same as POSIX plus Homebrew / usr local bins
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("sys.platform", "darwin"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+        patch.dict("os.environ", {}, clear=True),
+    ):
+        assert get_uv_tool_bin_dir() == fake_home / ".local" / "bin"
+        fallback_dirs = ds._fallback_bin_dirs()
+        assert Path("/opt/homebrew/bin") in fallback_dirs
+        assert Path("/usr/local/bin") in fallback_dirs
+        assert fake_home / ".cargo" / "bin" in fallback_dirs
+
+    # Windows: %APPDATA%/uv/tools and %USERPROFILE%/.local/bin with .exe names
+    appdata = tmp_path / "AppData" / "Roaming"
+    userprofile = tmp_path / "UserProfile"
+    with (
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("sys.platform", "win32"),
+        patch("pathlib.Path.home", return_value=fake_home),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+        patch.dict(
+            "os.environ",
+            {"APPDATA": str(appdata), "USERPROFILE": str(userprofile)},
+            clear=True,
+        ),
+    ):
+        assert get_uv_tool_dir() == appdata / "uv" / "tools"
+        assert get_uv_tool_bin_dir() == userprofile / ".local" / "bin"
+        assert ds._laya_serve_name() == "laya-serve.exe"
+
+
+def test_find_laya_serve_binary_prefers_uv_managed_and_cross_platform_fallbacks(tmp_path):
+    """Verify uv-managed binary preference and POSIX/Windows fallback discovery."""
+    uv_bin_dir = tmp_path / "uv-bin"
+    uv_bin_dir.mkdir()
+    uv_serve = uv_bin_dir / "laya-serve"
+    uv_serve.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "linux"),
+        patch("zocrates.rag.decision_service.get_installed_laya_version", return_value="0.6.0"),
+        patch("zocrates.rag.decision_service.get_uv_tool_bin_dir", return_value=uv_bin_dir),
+        patch("shutil.which", return_value="/usr/local/bin/laya-serve"),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+    ):
+        assert find_laya_serve_binary() == str(uv_serve)
+
+    # Windows .exe fallback under %USERPROFILE%/.local/bin when uv tool bin dir has none
+    userprofile = tmp_path / "UserProfile"
+    win_bin = userprofile / ".local" / "bin"
+    win_bin.mkdir(parents=True)
+    win_serve = win_bin / "laya-serve.exe"
+    win_serve.write_text("", encoding="utf-8")
+
+    empty_uv_bin = tmp_path / "empty-uv-bin"
+    empty_uv_bin.mkdir()
+    with (
+        patch("sys.platform", "win32"),
+        patch("zocrates.rag.decision_service.get_uv_tool_bin_dir", return_value=empty_uv_bin),
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value=None),
+        patch("shutil.which", return_value=None),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch.dict("os.environ", {"USERPROFILE": str(userprofile)}, clear=True),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+    ):
+        assert find_laya_serve_binary() == str(win_serve)
+
+
+def test_find_laya_python_tool_env_and_platform_layouts(tmp_path):
+    """Verify find_laya_python resolves POSIX/Windows tool envs and shebang fallback."""
+    tool_dir = tmp_path / "tools"
+    posix_py = tool_dir / "laya" / "bin" / "python3"
+    posix_py.parent.mkdir(parents=True)
+    posix_py.write_text("", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "linux"),
+        patch("zocrates.rag.decision_service.get_uv_tool_dir", return_value=tool_dir),
+        patch("zocrates.rag.decision_service.find_laya_serve_binary", return_value=None),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+    ):
+        assert find_laya_python() == str(posix_py)
+
+    win_py = tool_dir / "laya" / "Scripts" / "python.exe"
+    win_py.parent.mkdir(parents=True)
+    win_py.write_text("", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("zocrates.rag.decision_service.get_uv_tool_dir", return_value=tool_dir),
+        patch("zocrates.rag.decision_service.find_laya_serve_binary", return_value=None),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+    ):
+        assert find_laya_python() == str(win_py)
+
+    # Shebang fallback when no uv tool python exists
+    empty_tools = tmp_path / "empty-tools"
+    fake_python = tmp_path / "fake-python"
+    fake_python.write_text("", encoding="utf-8")
+    fake_serve = tmp_path / "laya-serve"
+    fake_serve.write_text(f"#!{fake_python}\n", encoding="utf-8")
+
+    with (
+        patch("sys.platform", "linux"),
+        patch("zocrates.rag.decision_service.get_uv_tool_dir", return_value=empty_tools),
+        patch("zocrates.rag.decision_service.find_laya_serve_binary", return_value=str(fake_serve)),
+        patch("pathlib.Path.home", return_value=tmp_path / "home"),
+        patch("os.access", return_value=True),
+        patch("subprocess.run", side_effect=AssertionError("unexpected uv subprocess")),
+    ):
+        assert find_laya_python() == str(fake_python)
+
+
+def test_start_laya_daemon_uv_fallback_uses_pinned_spec_and_path(tmp_path):
+    """Verify uv tool run fallback pins laya==0.6.0 and injects uv bin dir into PATH."""
+    mock_proc = MagicMock()
+    mock_proc.poll.side_effect = [None, None]
+    mock_proc.pid = 51515
+    uv_bin_dir = tmp_path / "uv-bin"
+    fallback_dir = tmp_path / "fallback-bin"
+
+    with (
+        patch("zocrates.rag.decision_service.get_backend_port", return_value=8765),
+        patch("zocrates.rag.decision_service.check_laya_running", side_effect=[False, True]),
+        patch("zocrates.rag.decision_service.find_laya_serve_binary", return_value=None),
+        patch("zocrates.rag.decision_service.find_uv_binary", return_value="/bin/uv"),
+        patch("zocrates.rag.decision_service.find_laya_python", return_value=None),
+        patch("zocrates.rag.decision_service.get_uv_tool_bin_dir", return_value=uv_bin_dir),
+        patch("zocrates.rag.decision_service._fallback_bin_dirs", return_value=[fallback_dir]),
+        patch("subprocess.Popen", return_value=mock_proc) as mock_popen,
+        patch("subprocess.run", side_effect=AssertionError("unexpected subprocess.run")),
+        patch("zocrates.rag.decision_service.get_zocrates_data_dir", return_value=tmp_path),
+    ):
+        res = start_laya_daemon(port=8005)
+        assert res["status"] == "success"
+        cmd = mock_popen.call_args.args[0]
+        assert cmd == [
+            "/bin/uv",
+            "tool",
+            "run",
+            "--from",
+            "laya==0.6.0",
+            "--with",
+            "uvicorn",
+            "--with",
+            "fastapi",
+            "laya-serve",
+        ]
+        env = mock_popen.call_args.kwargs["env"]
+        path_parts = env["PATH"].split(":")
+        assert path_parts[0] == str(uv_bin_dir)
+        assert path_parts[1] == str(fallback_dir)
