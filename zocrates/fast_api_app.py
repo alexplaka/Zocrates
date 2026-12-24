@@ -1260,18 +1260,102 @@ async def test_converter_connection(request: ConverterTestRequest) -> dict:
         }
 
 
+def _build_note_status_payload(syncer: Any, item_key: str) -> dict[str, Any] | None:
+    """Build the item-pane status payload for a note key, or ``None`` if not a note.
+
+    Handles both active notes (with an advisory ``note_state`` probe) and
+    trashed/unavailable notes (directly trashed or parent-trashed).
+    """
+    from zocrates.rag.document_processor import resolve_note_title
+
+    note = syncer.db.get_note_by_key(item_key)
+    if note is None and not syncer.db.is_note_key(item_key):
+        return None
+
+    if note is None or not syncer.db.is_item_active(item_key):
+        return {
+            "status": "success",
+            "item_kind": "note",
+            "item_key": item_key,
+            "title": item_key,
+            "parent_title": "",
+            "parent_item_key": (note.parent_item_key or "") if note else "",
+            "is_cached": False,
+            "is_indexed": False,
+            "metadata": None,
+            "markdown_path": None,
+            "failed_converters": {},
+            "attachments": [],
+            "is_trashed": True,
+            "note_state": "trashed",
+        }
+
+    title = resolve_note_title(note) or "Note"
+    parent_item_key = note.parent_item_key or ""
+    parent_title = ""
+    markdown_path = str(syncer.processor.cache_dir / item_key / "document.md")
+    is_cached = False
+    is_indexed = False
+    metadata = None
+    note_state = "unknown"
+    try:
+        if parent_item_key:
+            parent = syncer.db.get_item_by_key(parent_item_key)
+            if parent and getattr(parent, "title", None):
+                parent_title = parent.title
+
+        is_cached = bool(syncer.processor.is_cached(item_key))
+        is_indexed = bool(syncer.store.is_ingested(item_key))
+        metadata = syncer.processor.get_metadata(item_key)
+        if metadata:
+            metadata = dict(metadata)
+            metadata["markdown_path"] = markdown_path
+        else:
+            metadata = None
+        note_state = syncer.probe_note_state(item_key)
+    except Exception as exc:
+        logger.warning("Note status read failed for %s: %s", item_key, exc)
+        metadata = None
+        note_state = "unknown"
+
+    return {
+        "status": "success",
+        "item_kind": "note",
+        "item_key": item_key,
+        "title": title,
+        "parent_title": parent_title,
+        "parent_item_key": parent_item_key,
+        "is_cached": is_cached,
+        "is_indexed": is_indexed,
+        "metadata": metadata,
+        "markdown_path": markdown_path if is_cached else None,
+        "failed_converters": {},
+        "attachments": [],
+        "is_trashed": False,
+        "note_state": note_state,
+    }
+
+
 @app.get("/items/{item_key}/status", dependencies=[Depends(verify_auth)])
 async def get_item_status(item_key: str) -> dict:
     """Get conversion and vector store status for a given Zotero item key."""
     try:
         syncer = get_syncer()
 
+        note_payload = await asyncio.to_thread(_build_note_status_payload, syncer, item_key)
+        if note_payload is not None:
+            return note_payload
+
+        item_kind = "unknown"
         attachments_info = []
         item = syncer.db.get_item_by_key(item_key)
         resolved_title = item.title if item and item.title else item_key
         resolved_parent_title = item.title if item and item.title else ""
 
         if item:
+            item_type = getattr(item, "item_type", None)
+            if isinstance(item_type, str) and item_type not in _NON_DOCUMENT_ITEM_TYPES:
+                item_kind = "regular"
             atts = syncer.db.get_attachments(item.item_id)
             for att in atts:
                 ak = att.item_key
@@ -1298,6 +1382,7 @@ async def get_item_status(item_key: str) -> dict:
         if not attachments_info:
             att = syncer.db.get_attachment_by_key(item_key)
             if att:
+                item_kind = "attachment"
                 ak = att.item_key
                 c_cached = syncer.processor.is_cached(ak)
                 c_indexed = syncer.store.is_ingested(ak)
@@ -1344,9 +1429,12 @@ async def get_item_status(item_key: str) -> dict:
         attachments_info = []
         resolved_title = item_key
         resolved_parent_title = ""
+        item_kind = "unknown"
 
     return {
         "status": "success",
+        "item_kind": item_kind,
+        "note_state": None,
         "item_key": item_key,
         "title": resolved_title,
         "parent_title": resolved_parent_title,

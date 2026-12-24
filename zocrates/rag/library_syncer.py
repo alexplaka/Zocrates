@@ -37,6 +37,8 @@ from zocrates.rag.document_processor import (
     compose_note_bundle_document,
     materialize_note_bundle,
     note_bundle_has_indexable_content,
+    note_bundle_is_current,
+    resolve_note_title,
 )
 from zocrates.rag.embeddings import get_embedder
 from zocrates.rag.vector_store import NOTE_INDEX_SCHEMA_VERSION, VectorStore
@@ -437,6 +439,83 @@ class LibrarySyncer:
             live.note_key, live.note_id, chunks, extra_metadata
         )
         return "processed"
+
+    def probe_note_state(self, note_key: str) -> str:
+        """Advisory, point-in-time freshness probe for a note's status badge.
+
+        Does not materialize note bundles or reconcile the search index; it
+        only reads the live note, cached bundle bytes, conversion metadata,
+        and the current store snapshot. Never raises: probe failures are logged
+        and degrade to ``"unknown"``.
+
+        Args:
+            note_key: Zotero item key for the note.
+
+        Returns:
+            One of ``"indexed"``, ``"pending_index"``, ``"stale"``,
+            ``"not_materialized"``, ``"empty"``, ``"trashed"``, or
+            ``"unknown"``.
+        """
+        try:
+            if not self.db.is_item_active(note_key):
+                return "trashed"
+            note = self.db.get_note_by_key(note_key)
+            if note is None:
+                return "unknown"
+
+            parts = compose_note_bundle_document(note)
+            meta = self.processor.get_metadata(note_key)
+            snapshot = self.store.get_note_index_snapshot(note_key)
+            has_index_rows = bool(
+                snapshot.get("chroma_rows")
+                or snapshot.get("chunk_meta_rows")
+                or snapshot.get("fts_rows")
+            )
+            doc_path = self.processor.cache_dir / note_key / "document.md"
+            doc_exists = doc_path.exists()
+            if meta is None and not doc_exists:
+                return "stale" if has_index_rows else "not_materialized"
+            if not doc_exists:
+                return "stale"
+            try:
+                actual_bytes = doc_path.read_bytes()
+            except FileNotFoundError:
+                return "stale"
+            if actual_bytes != parts.full_doc.encode("utf-8"):
+                return "stale"
+            if not note_bundle_is_current(
+                meta,
+                source_hash=parts.source_hash,
+                title=parts.title,
+                parent_item_key=note.parent_item_key or None,
+            ):
+                return "stale"
+
+            if not note_bundle_has_indexable_content(parts.full_doc):
+                return "stale" if has_index_rows else "empty"
+
+            chunks = chunk_note_bundle_document(
+                parts.full_doc,
+                document_title=parts.title,
+                max_chars=CHUNK_MAX_CHARS,
+                overlap_chars=CHUNK_OVERLAP_CHARS,
+            )
+            if not chunks:
+                raise ChunkSpanError(
+                    f"Non-empty note bundle produced zero chunks for {note_key}"
+                )
+            extra_metadata = build_note_index_extra_metadata(
+                note, parts.title, parts.source_hash
+            )
+            expected_record = build_expected_note_index_record(
+                note.note_key, note.note_id, chunks, extra_metadata
+            )
+            if index_matches_note_snapshot(expected_record, snapshot):
+                return "indexed"
+            return "pending_index"
+        except Exception as exc:
+            logger.warning("Note state probe failed for %s: %s", note_key, exc)
+            return "unknown"
 
     def _sync_note_index(
         self,
@@ -1754,24 +1833,27 @@ class LibrarySyncer:
             item = self.db.get_item_by_key(target_key)
             if item and item.item_type not in ("attachment", "note", "annotation"):
                 return await self._ingest_item(item.item_id, item.item_key, item.title, force=force)
-            att = self.db.get_attachment_by_key(target_key)
-            if att:
-                return await self._ingest_standalone_attachment(att, force=force)
+            # Notes must be resolved before attachments: get_attachment_by_key also
+            # matches child attachments by parent key, which would otherwise shadow
+            # a note that owns child attachments (e.g. embedded images).
             note = self.db.get_note_by_key(target_key)
             if note and self.db.is_item_active(note.note_key):
                 return await self._ingest_standalone_note(note, force=force)
+            att = self.db.get_attachment_by_key(target_key)
+            if att:
+                return await self._ingest_standalone_attachment(att, force=force)
             return "skipped"
 
         if target_id is not None:
             item = self.db.get_item(target_id)
             if item and item.item_type not in ("attachment", "note", "annotation"):
                 return await self._ingest_item(item.item_id, item.item_key, item.title, force=force)
-            att = self.db.get_attachment_by_id(target_id)
-            if att:
-                return await self._ingest_standalone_attachment(att, force=force)
             note = self.db.get_note_by_id(target_id)
             if note and self.db.is_item_active(note.note_key):
                 return await self._ingest_standalone_note(note, force=force)
+            att = self.db.get_attachment_by_id(target_id)
+            if att:
+                return await self._ingest_standalone_attachment(att, force=force)
 
         return "skipped"
 

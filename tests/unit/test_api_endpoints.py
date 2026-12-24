@@ -2396,12 +2396,16 @@ class TestItemStatusEndpoint:
             assert res.status_code == 200
             data = res.json()
             assert data["status"] == "success"
+            assert data["item_kind"] == "unknown"
+            assert data["note_state"] is None
             assert data["is_cached"] is False
             assert data["is_indexed"] is False
             assert data["metadata"] is None
 
     def test_item_status_success(self, client) -> None:
         mock_syncer = MagicMock()
+        mock_syncer.db.get_note_by_key.return_value = None
+        mock_syncer.db.is_note_key.return_value = False
         mock_syncer.processor.is_cached.return_value = True
         mock_syncer.store.is_ingested.return_value = True
         mock_syncer.processor.get_metadata.return_value = {
@@ -2428,6 +2432,8 @@ class TestItemStatusEndpoint:
             assert res.status_code == 200
             data = res.json()
             assert data["status"] == "success"
+            assert data["item_kind"] == "attachment"
+            assert data["note_state"] is None
             assert data["item_key"] == "ITEM123"
             assert data["is_cached"] is True
             assert data["is_indexed"] is True
