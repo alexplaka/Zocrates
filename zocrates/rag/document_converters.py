@@ -1999,6 +1999,12 @@ IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES: dict[str, str] = {
 
 IMAGE_ATTACHMENT_SUFFIXES = frozenset(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES)
 
+# Image MIME types Zocrates can ingest (mirrors the suffix map values).
+SUPPORTED_IMAGE_CONTENT_TYPES = frozenset(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.values())
+
+# MIME values Zotero records when it has no more specific type for an attachment.
+GENERIC_ATTACHMENT_CONTENT_TYPES = frozenset({"", "application/octet-stream"})
+
 # Converter ID that always owns image attachments.
 IMAGE_CONVERTER_ID = "vlm_image"
 
@@ -2008,19 +2014,25 @@ def is_image_attachment(
 ) -> bool:
     """Return True when an attachment is an image owned by the VLM converter.
 
+    An explicit, non-generic MIME type always wins; the file extension is only
+    consulted when Zotero recorded no usable MIME type.
+
     Args:
         content_type: MIME type of the attachment, if known.
         source_path: Path to the attachment on disk, if known.
 
     Returns:
-        True for image MIME types and image file extensions.
+        True for supported image MIME types, or for image file extensions when
+        the recorded MIME type is missing or generic.
     """
     if source_path is None:
         return False
-    return (
-        (content_type or "").startswith("image/")
-        or source_path.suffix.lower() in IMAGE_ATTACHMENT_SUFFIXES
-    )
+    normalized = (content_type or "").strip().lower()
+    if normalized:
+        if normalized in GENERIC_ATTACHMENT_CONTENT_TYPES:
+            return source_path.suffix.lower() in IMAGE_ATTACHMENT_SUFFIXES
+        return normalized in SUPPORTED_IMAGE_CONTENT_TYPES
+    return source_path.suffix.lower() in IMAGE_ATTACHMENT_SUFFIXES
 
 
 class ImageVlmConverter(BaseDocumentConverter):

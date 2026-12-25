@@ -945,8 +945,11 @@ var BatchConverter = {
   _datalabSelectionAllNonPdf(estimate, keys) {
     let data = estimate || {};
     let nonPdfTargets = data.non_pdf_target_count;
+    let imageTargets = data.image_target_count || 0;
     let targetDocs = data.target_documents != null ? data.target_documents : keys.length;
-    return Number.isInteger(nonPdfTargets) && nonPdfTargets > 0 && nonPdfTargets === targetDocs;
+    // Image attachments route to the VLM engine, so they count as non-PDF too.
+    let nonPdfLike = Number.isInteger(nonPdfTargets) ? nonPdfTargets + imageTargets : NaN;
+    return nonPdfLike > 0 && nonPdfLike === targetDocs;
   },
 
   _datalabCostPerPageForMode(estimate, mode, totalPages) {
@@ -1240,6 +1243,8 @@ var BatchConverter = {
         // everything is routed to the local fallback regardless of mode.
         selectBox.style.display = allNonPdf ? "none" : "flex";
         let imageTargets = data.image_target_count || 0;
+        let imageAlreadyConverted = data.image_already_converted_count || 0;
+        let eligibleImageTargets = Math.max(imageTargets - imageAlreadyConverted, 0);
         let imageEngineLabel = this.getConverterLabel(data.image_converter_id || "vlm_image");
 
         appendSelectedItemsLine();
@@ -1253,15 +1258,15 @@ var BatchConverter = {
           appendLine(infoBox, "• To Convert: 0 document(s)");
         } else if (totalPages > 0) {
           appendLine(infoBox, `• To Convert: ${eligibleCount} document(s) (${totalPages} PDF page(s) via Datalab)`);
-        } else if (imageTargets >= eligibleCount && imageTargets > 0) {
-          appendLine(infoBox, `• To Convert: ${eligibleCount} image document(s) (via ${imageEngineLabel}, $0.00 USD)`);
+        } else if (eligibleImageTargets >= eligibleCount && eligibleImageTargets > 0) {
+          appendLine(infoBox, `• To Convert: ${eligibleCount} image document(s) (via ${imageEngineLabel}; Datalab charges do not apply, VLM provider usage may be billed)`);
         } else {
           appendLine(infoBox, `• To Convert: ${eligibleCount} non-PDF document(s) (via local fallback, $0.00 USD)`);
         }
-        if (imageTargets > 0 && (totalPages > 0 || eligibleCount > imageTargets)) {
+        if (eligibleImageTargets > 0 && (totalPages > 0 || eligibleCount > eligibleImageTargets)) {
           appendLine(
             infoBox,
-            `• Note: ${imageTargets} image attachment(s) are described with ${imageEngineLabel}.`,
+            `• Note: ${eligibleImageTargets} image attachment(s) are described with ${imageEngineLabel}.`,
             "font-size: 11.5px; color: var(--text-muted, #94a3b8);"
           );
         }
@@ -1278,7 +1283,15 @@ var BatchConverter = {
 
         if (eligibleCount === 0) {
           let alreadyAtMode = alreadyConverted > 0 ? alreadyConverted : targetDocs;
-          if (allNonPdf) {
+          if (allNonPdf && imageAlreadyConverted > 0 && nonPdfConverted === 0) {
+            // Image-only selection: the VLM engine ignores the Datalab mode, so
+            // switching modes can never re-convert these items.
+            appendLine(
+              infoBox,
+              `${alreadyAtMode} image item(s) already described with ${imageEngineLabel} (the Datalab processing mode does not apply) — use the item pane's Re-convert Attachment button to refresh them, or Cancel`,
+              "color: #f59e0b; font-weight: 500;"
+            );
+          } else if (allNonPdf) {
             // Non-PDF-only selection: the items were converted by the local fallback,
             // NOT by Datalab at the selected mode — switching modes cannot rescue them.
             appendLine(

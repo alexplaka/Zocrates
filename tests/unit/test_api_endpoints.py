@@ -1175,6 +1175,7 @@ class TestCostEstimateEndpoint:
         data = res.json()
         assert data["target_documents"] == 3
         assert data["image_target_count"] == 2
+        assert data["image_already_converted_count"] == 1
         assert data["image_converter_id"] == "vlm_image"
         assert data["already_converted_count"] == 1
         assert data["non_pdf_already_converted_count"] == 0
@@ -1191,6 +1192,7 @@ class TestCostEstimateEndpoint:
         assert res_forced.status_code == 200
         data_forced = res_forced.json()
         assert data_forced["already_converted_count"] == 0
+        assert data_forced["image_already_converted_count"] == 0
         assert data_forced["eligible_documents"] == 3
 
 

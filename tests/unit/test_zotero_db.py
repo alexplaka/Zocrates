@@ -329,6 +329,9 @@ def test_attachment_getters_accept_empty_mime_image_suffixes(tmp_path):
         (11, "ATT_PNG1", 10, "", "diagram.png"),
         (12, "ATT_SVG1", None, "", "diagram.svg"),
         (13, "ATT_EXE1", 10, "", "tool.exe"),
+        (14, "ATT_ZIP1", 10, "application/zip", "archive.png"),
+        (15, "ATT_TXT1", 10, "", "notes.txt"),
+        (16, "ATT_UPIMG", 10, "IMAGE/PNG", "upper.png"),
     ]
     for item_id, key, parent_id, content_type, filename in fixtures:
         conn.execute(
@@ -347,11 +350,13 @@ def test_attachment_getters_accept_empty_mime_image_suffixes(tmp_path):
 
     z_db = ZoteroDB(db_path, storage_dir)
 
+    # MIME matching is case-insensitive; contradictory explicit MIME types win
+    # and the suffix fallback applies to images only.
     child_keys = {att.item_key for att in z_db.get_attachments(10)}
-    assert child_keys == {"ATT_PNG1"}
+    assert child_keys == {"ATT_PNG1", "ATT_UPIMG"}
 
     all_keys = {att.item_key for att in z_db.get_all_attachments()}
-    assert all_keys == {"ATT_PNG1"}
+    assert all_keys == {"ATT_PNG1", "ATT_UPIMG"}
 
     standalone_keys = {att.item_key for att in z_db.get_standalone_attachments()}
     assert standalone_keys == {"ATT_SVG1"}

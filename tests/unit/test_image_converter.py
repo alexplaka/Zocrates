@@ -193,6 +193,13 @@ class TestImageConverterPrecedence:
         assert is_image_attachment("", Path("x.jpg"))
         assert is_image_attachment("image/jpeg", None) is False
         assert is_image_attachment("application/pdf", Path("p.pdf")) is False
+        # Normalized MIME and generic MIME fallback.
+        assert is_image_attachment("IMAGE/PNG", Path("x.png"))
+        assert is_image_attachment("application/octet-stream", Path("x.png"))
+        # An explicit non-image MIME wins over the file extension.
+        assert is_image_attachment("application/zip", Path("archive.png")) is False
+        # Unsupported image subtypes are not claimed.
+        assert is_image_attachment("image/jpg", Path("x.jpg")) is False
 
 
 class TestImageBundleChunking:

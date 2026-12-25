@@ -608,11 +608,19 @@ var AutoConverter = {
           } catch (e) {}
         }
         let serverUrl = this.getServerUrl();
-        let ingestOk = true;
+        let ingestOk = false;
         await fetchFn(`${serverUrl}/items/ingest`, {
           method: "POST",
           headers: this.getAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ item_keys: [key] }),
+        }).then((res) => {
+          ingestOk = Boolean(res && res.ok);
+          if (!ingestOk) {
+            Zotero.debug(
+              "Zocrates: AutoConverter metadata ingest failed for " + key +
+              (res ? " (HTTP " + res.status + ")" : "")
+            );
+          }
         }).catch((err) => {
           ingestOk = false;
           Zotero.debug("Zocrates: AutoConverter failed to ingest metadata item " + key + ": " + err);

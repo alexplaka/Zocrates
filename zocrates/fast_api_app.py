@@ -2258,6 +2258,7 @@ async def cost_estimate(
     non_pdf_already_converted = 0
     non_pdf_target_count = 0
     image_target_count = 0
+    image_already_converted = 0
     datalab_fallback_id: str | None = None
     if converter_id == "datalab":
         datalab_fallback_id = syncer.processor.datalab_non_pdf_fallback or "markitdown"
@@ -2297,6 +2298,8 @@ async def cost_estimate(
                     already_converted.append(att)
                     if is_datalab_fallback:
                         non_pdf_already_converted += 1
+                    if is_image:
+                        image_already_converted += 1
                     continue
         eligible_attachments.append(att)
 
@@ -2364,6 +2367,7 @@ async def cost_estimate(
         "non_pdf_already_converted_count": non_pdf_already_converted,
         "non_pdf_target_count": non_pdf_target_count,
         "image_target_count": image_target_count,
+        "image_already_converted_count": image_already_converted,
         "image_converter_id": IMAGE_CONVERTER_ID,
         "datalab_fallback_id": datalab_fallback_id,
         "eligible_documents": len(eligible_attachments),

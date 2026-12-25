@@ -39,30 +39,16 @@ CONVERTIBLE_CONTENT_TYPES: tuple[str, ...] = (
     "image/svg+xml",
 )
 
-# Document suffixes mapped to their MIME types for attachments whose Zotero
-# contentType is missing or generic. Image suffixes reuse the shared map in
-# ``zocrates.rag.document_converters`` so DB eligibility, converter dispatch,
-# asset serving, and bundle catalogs cannot drift apart.
-_DOCUMENT_SUFFIX_CONTENT_TYPES: dict[str, str] = {
-    ".pdf": "application/pdf",
-    ".html": "text/html",
-    ".htm": "text/html",
-    ".md": "text/markdown",
-    ".markdown": "text/markdown",
-    ".txt": "text/plain",
-}
-
-
 def _is_eligible_attachment(
     content_type: str,
     resolved_path: Path | None,
     content_types: tuple[str, ...],
 ) -> bool:
-    """Return True when an attachment MIME or resolved suffix is allowed.
+    """Return True when an attachment MIME or resolved image suffix is allowed.
 
     Zotero sometimes stores an empty or generic ``contentType`` for image
-    attachments; resolving the path first lets the shared image suffix table
-    decide eligibility consistently with the converter layer.
+    attachments; the shared image suffix table decides eligibility in that case
+    so DB sync matches converter dispatch. An explicit MIME type always wins.
 
     Args:
         content_type: MIME type recorded in ``itemAttachments.contentType``.
@@ -70,21 +56,22 @@ def _is_eligible_attachment(
         content_types: Allowed MIME types for the caller.
 
     Returns:
-        True when the MIME is allowed directly or the resolved suffix maps to
-        an allowed MIME.
+        True when the MIME is allowed directly, or when the MIME is missing or
+        generic and the resolved image suffix maps to an allowed MIME.
     """
-    if content_type in content_types:
+    normalized = (content_type or "").strip().lower()
+    if normalized in content_types:
         return True
     if resolved_path is None:
         return False
-    suffix = resolved_path.suffix.lower()
-    mapped_type = _DOCUMENT_SUFFIX_CONTENT_TYPES.get(suffix)
-    if mapped_type is None:
-        from zocrates.rag.document_converters import (
-            IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES,
-        )
+    from zocrates.rag.document_converters import (
+        GENERIC_ATTACHMENT_CONTENT_TYPES,
+        IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES,
+    )
 
-        mapped_type = IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.get(suffix)
+    if normalized and normalized not in GENERIC_ATTACHMENT_CONTENT_TYPES:
+        return False
+    mapped_type = IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.get(resolved_path.suffix.lower())
     return mapped_type is not None and mapped_type in content_types
 
 # ---------------------------------------------------------------------------

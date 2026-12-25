@@ -354,6 +354,82 @@ async function runTests() {
     );
   });
 
+  await testAsync("renderDatalabModeModal: already-converted images are excluded from the To Convert count", async () => {
+    await withStubs(
+      () => estimateOk(datalabEstimate({
+        target_documents: 2,
+        eligible_documents: 1,
+        already_converted_count: 1,
+        total_pages: 0,
+        non_pdf_target_count: 1,
+        image_target_count: 1,
+        image_already_converted_count: 1,
+      })),
+      async () => {
+        const run = BatchConverter.startBatchConvert(["IMG1", "TXT1"], "datalab", {
+          skipConfirm: false,
+          window: { document: env.document },
+        });
+        await flushAsync();
+
+        const text = modalText();
+        assert.ok(
+          text.includes("• To Convert: 1 non-PDF document(s) (via local fallback, $0.00 USD)"),
+          `The already-converted image must not be counted as an image to convert. Got: ${text}`
+        );
+        assert.strictEqual(
+          text.includes("image attachment(s) are described"),
+          false,
+          "No image-to-convert note should render when the only image is already converted"
+        );
+
+        clickNode(modalNode("zocrates-datalab-cancel-btn"));
+        await run;
+      }
+    );
+  });
+
+  await testAsync("renderDatalabModeModal: image-only selection hides the Datalab mode dropdown and explains VLM routing", async () => {
+    await withStubs(
+      () => estimateOk(datalabEstimate({
+        target_documents: 1,
+        eligible_documents: 0,
+        already_converted_count: 1,
+        total_pages: 0,
+        non_pdf_target_count: 0,
+        image_target_count: 1,
+        image_already_converted_count: 1,
+      })),
+      async () => {
+        const run = BatchConverter.startBatchConvert(["IMG1"], "datalab", {
+          skipConfirm: false,
+          window: { document: env.document },
+        });
+        await flushAsync();
+
+        const select = modalNode("zocrates-datalab-mode-select");
+        const selectBox = select ? select.parentNode : null;
+        assert.ok(
+          !select || !selectBox || selectBox.style.display === "none",
+          "The Datalab processing mode dropdown must be hidden for image-only selections"
+        );
+        const text = modalText();
+        assert.ok(
+          text.includes("already described with VLM (Image)"),
+          `Image-only already-converted selection should explain VLM routing. Got: ${text}`
+        );
+        assert.strictEqual(
+          text.includes("pick a different mode to re-convert"),
+          false,
+          "The Datalab mode advice is unactionable for images and must not render"
+        );
+
+        clickNode(modalNode("zocrates-datalab-cancel-btn"));
+        await run;
+      }
+    );
+  });
+
   await testAsync("renderDatalabModeModal: uses a distinct overlay id and coexists with the conversion status modal", async () => {
     const body = createMockElement("body");
     const doc = {
@@ -1237,7 +1313,7 @@ async function runTests() {
 
         const text = modalText();
         assert.ok(
-          text.includes("via VLM (Image), $0.00 USD"),
+          text.includes("via VLM (Image); Datalab charges do not apply"),
           `Image-only estimate should name VLM (Image). Got: ${text}`
         );
         assert.strictEqual(
