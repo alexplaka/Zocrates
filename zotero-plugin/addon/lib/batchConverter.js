@@ -1239,6 +1239,8 @@ var BatchConverter = {
         // processing-mode dropdown (and its per-mode cost/retry lines) are hidden —
         // everything is routed to the local fallback regardless of mode.
         selectBox.style.display = allNonPdf ? "none" : "flex";
+        let imageTargets = data.image_target_count || 0;
+        let imageEngineLabel = this.getConverterLabel(data.image_converter_id || "vlm_image");
 
         appendSelectedItemsLine();
         if (alreadyConverted > 0) {
@@ -1251,8 +1253,17 @@ var BatchConverter = {
           appendLine(infoBox, "• To Convert: 0 document(s)");
         } else if (totalPages > 0) {
           appendLine(infoBox, `• To Convert: ${eligibleCount} document(s) (${totalPages} PDF page(s) via Datalab)`);
+        } else if (imageTargets >= eligibleCount && imageTargets > 0) {
+          appendLine(infoBox, `• To Convert: ${eligibleCount} image document(s) (via ${imageEngineLabel}, $0.00 USD)`);
         } else {
           appendLine(infoBox, `• To Convert: ${eligibleCount} non-PDF document(s) (via local fallback, $0.00 USD)`);
+        }
+        if (imageTargets > 0 && (totalPages > 0 || eligibleCount > imageTargets)) {
+          appendLine(
+            infoBox,
+            `• Note: ${imageTargets} image attachment(s) are described with ${imageEngineLabel}.`,
+            "font-size: 11.5px; color: var(--text-muted, #94a3b8);"
+          );
         }
 
         let nonPdfConverted = data.non_pdf_already_converted_count || 0;
@@ -1681,6 +1692,14 @@ var BatchConverter = {
   _handleBatchSSEEvent(event, data, converterLabel, converterId, abortController) {
     if (!data) return;
 
+    // Per-target effective engine (e.g. VLM image routing inside a mixed batch).
+    let effectiveConverterId =
+      (typeof data.converter_id === "string" && data.converter_id) || converterId;
+    let effectiveConverterLabel =
+      effectiveConverterId === converterId
+        ? converterLabel
+        : this.getConverterLabel(effectiveConverterId);
+
     // Datalab mode annotations are optional: non-Datalab batches omit them, so
     // the keys are only forwarded when the backend supplied them.
     let modeFields = {};
@@ -1695,8 +1714,8 @@ var BatchConverter = {
       if (Zotero.Zocrates && Zotero.Zocrates.BatchProgress) {
         Zotero.Zocrates.BatchProgress.update({
           status: data.status,
-          converterLabel: converterLabel,
-          converterId: converterId,
+          converterLabel: effectiveConverterLabel,
+          converterId: effectiveConverterId,
           currentTitle: title,
           currentKey: data.current_key,
           currentIndex: currentIdx,
@@ -1736,7 +1755,7 @@ var BatchConverter = {
       } else if (data.status === "failed") {
         if (Zotero.Zocrates && Zotero.Zocrates.Notifier) {
           Zotero.Zocrates.Notifier.add(
-            `[${currentIdx}/${total}] Failed (${converterLabel}): ${title} (${data.error || "Unknown error"})`,
+            `[${currentIdx}/${total}] Failed (${effectiveConverterLabel}): ${title} (${data.error || "Unknown error"})`,
             "error"
           );
         }

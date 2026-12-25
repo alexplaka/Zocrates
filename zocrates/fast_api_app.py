@@ -95,6 +95,7 @@ from zocrates.config import (
     get_log_dir,
     is_mcp_server_enabled,
 )
+from zocrates.rag.document_converters import IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES
 from zocrates.rag.service_manager import get_syncer, initialize_services
 from zocrates.schemas.sync_request import (
     SyncRequest,
@@ -592,14 +593,9 @@ async def request_validation_exception_handler(
 # Asset Serving Endpoint  (P2 — Response Image Display)
 # ---------------------------------------------------------------------------
 
-_ASSET_EXTENSION_MEDIA_TYPES: dict[str, str] = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-}
+# Derived from the shared image suffix table in document_converters so every
+# image format the converter accepts is also served here.
+_ASSET_EXTENSION_MEDIA_TYPES: dict[str, str] = dict(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES)
 
 
 @app.get("/assets/{item_key}/{asset_path:path}", dependencies=[Depends(verify_auth)])
@@ -610,8 +606,8 @@ async def serve_bundle_asset(item_key: str, asset_path: str) -> Response:
     managed by the active ``LibrarySyncer``.  The path is URL-decoded before
     resolution and validated against the bundle root to prevent traversal.
 
-    Only the extensions in ``_ASSET_EXTENSION_MEDIA_TYPES`` (.png, .jpg,
-    .jpeg, .gif, .webp, .svg) are served; anything else returns 404.
+    Only the extensions in ``_ASSET_EXTENSION_MEDIA_TYPES`` (derived from the
+    shared image suffix table) are served; anything else returns 404.
 
     Returns:
         Raw image bytes with the appropriate Content-Type and a
@@ -2178,6 +2174,7 @@ async def cost_estimate(
     An unsupported explicit value is rejected with HTTP 422.
     """
     from zocrates.config import get_datalab_processing_mode, validate_datalab_mode
+    from zocrates.rag.document_converters import IMAGE_CONVERTER_ID, is_image_attachment
     from zocrates.rag.document_processor import _file_sha256, matches_conversion_identity
     from zocrates.rag.pdf_utils import count_pdf_pages
 
@@ -2260,6 +2257,7 @@ async def cost_estimate(
     eligible_attachments = []
     non_pdf_already_converted = 0
     non_pdf_target_count = 0
+    image_target_count = 0
     datalab_fallback_id: str | None = None
     if converter_id == "datalab":
         datalab_fallback_id = syncer.processor.datalab_non_pdf_fallback or "markitdown"
@@ -2268,12 +2266,21 @@ async def cost_estimate(
         is_pdf = att.content_type == "application/pdf" or (
                 att.path and att.path.suffix.lower() == ".pdf"
         )
-        is_datalab_fallback = converter_id == "datalab" and not is_pdf
+        is_image = is_image_attachment(att.content_type, att.path)
+        if is_image:
+            image_target_count += 1
+        # Images are owned by the VLM converter before the Datalab non-PDF
+        # fallback is considered, matching /batch-convert routing.
+        is_datalab_fallback = (
+            converter_id == "datalab" and not is_pdf and not is_image
+        )
         if is_datalab_fallback:
             effective_id = datalab_fallback_id or "markitdown"
             non_pdf_target_count += 1
         else:
             effective_id = converter_id
+        if is_image:
+            effective_id = IMAGE_CONVERTER_ID
 
         if not force:
             meta = syncer.processor.get_metadata(att.item_key)
@@ -2356,6 +2363,8 @@ async def cost_estimate(
         "already_converted_count": len(already_converted),
         "non_pdf_already_converted_count": non_pdf_already_converted,
         "non_pdf_target_count": non_pdf_target_count,
+        "image_target_count": image_target_count,
+        "image_converter_id": IMAGE_CONVERTER_ID,
         "datalab_fallback_id": datalab_fallback_id,
         "eligible_documents": len(eligible_attachments),
         "total_pages": total_pages,
@@ -2389,6 +2398,10 @@ async def batch_convert(
         CONVERSION_TIMEOUT_SECONDS,
         get_conversion_timeout_seconds,
         get_document_converter_id,
+    )
+    from zocrates.rag.document_converters import (
+        IMAGE_CONVERTER_ID,
+        is_image_attachment,
     )
     from zocrates.rag.document_processor import _file_sha256, matches_conversion_identity
 
@@ -2524,18 +2537,19 @@ async def batch_convert(
 
             # Determine effective converter (route non-PDFs to fallback for Datalab)
             is_pdf = att.content_type == "application/pdf" or (att.path and att.path.suffix.lower() == ".pdf")
+            is_image = is_image_attachment(att.content_type, att.path)
             if active_id == "datalab" and not is_pdf:
                 effective_id = syncer.processor.datalab_non_pdf_fallback or "markitdown"
             else:
                 effective_id = active_id
             # Image attachments are always described by the VLM converter.
-            from zocrates.rag.document_converters import (
-                IMAGE_CONVERTER_ID,
-                is_image_attachment,
-            )
-
-            if is_image_attachment(att.content_type, att.path):
+            if is_image:
                 effective_id = IMAGE_CONVERTER_ID
+            # Additive engine identity for image targets so the frontend can label
+            # per-target progress accurately; non-image payloads stay unchanged.
+            converter_fields: dict[str, Any] = (
+                {"converter_id": effective_id} if is_image else {}
+            )
 
             # Check if already converted with effective converter (incremental filtering)
             if not batch_req.force:
@@ -2572,6 +2586,7 @@ async def batch_convert(
                                 "status": "skipped",
                                 "message": f"Already converted with {effective_id}",
                                 "error": None,
+                                **converter_fields,
                                 **mode_fields(),
                             }),
                         }
@@ -2602,6 +2617,7 @@ async def batch_convert(
                     "current_title": title,
                     "status": "converting",
                     "error": None,
+                    **converter_fields,
                     **mode_fields(),
                 }),
             }
@@ -2672,6 +2688,7 @@ async def batch_convert(
                         "current_title": title,
                         "status": "indexing",
                         "error": None,
+                        **converter_fields,
                         **mode_fields(),
                     }),
                 }
@@ -2775,6 +2792,7 @@ async def batch_convert(
                         "current_title": title,
                         "status": "completed",
                         "error": None,
+                        **converter_fields,
                         **mode_fields(actual_mode),
                     }),
                 }
@@ -2807,6 +2825,7 @@ async def batch_convert(
                         "current_title": title,
                         "status": "failed",
                         "error": timeout_msg,
+                        **converter_fields,
                         **mode_fields(),
                     }),
                 }
@@ -2835,6 +2854,7 @@ async def batch_convert(
                         "current_title": title,
                         "status": "failed",
                         "error": err_msg,
+                        **converter_fields,
                         **mode_fields(),
                     }),
                 }

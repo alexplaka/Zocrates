@@ -250,6 +250,35 @@ class TestAssetCatalogInBundle:
         assert "### Tables" in catalog_text
         assert "[tables/table_001.csv](./tables/table_001.csv)" in catalog_text
 
+    def test_bundle_catalogs_gif_and_tiff_assets(
+        self, temp_cache_dir, tmp_path
+    ) -> None:
+        source = tmp_path / "paper.txt"
+        source.write_text("content", encoding="utf-8")
+
+        processor = DocumentProcessor(temp_cache_dir)
+        processor.get_or_convert("IMG_CAT", source, "text/plain", title="Image Catalog")
+
+        bundle_dir = temp_cache_dir / "IMG_CAT"
+        images_dir = bundle_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        (images_dir / "anim.gif").write_bytes(b"GIF89a")
+        (images_dir / "scan.tiff").write_bytes(b"II*\x00")
+
+        from zocrates.rag.bundle_catalog import generate_item_index_md
+
+        generate_item_index_md(
+            item_dir=bundle_dir,
+            item_key="IMG_CAT",
+            title="Image Catalog",
+            converter_id="vlm_image",
+            converter_version="1.0.0",
+        )
+
+        catalog_text = (bundle_dir / "index.md").read_text(encoding="utf-8")
+        assert "[images/anim.gif](./images/anim.gif)" in catalog_text
+        assert "[images/scan.tiff](./images/scan.tiff)" in catalog_text
+
 
 class TestAgentsMdAndRelationsLayout:
     """Verify AGENTS.md guide and item_relations.md layout (Phase 2)."""

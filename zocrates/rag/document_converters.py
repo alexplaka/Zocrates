@@ -7,6 +7,7 @@ Supports pluggable converter implementations adhering to `BaseDocumentConverter`
 """
 
 import base64
+import html
 import importlib.metadata
 import json
 import logging
@@ -1982,9 +1983,21 @@ class DatalabConverter(BaseDocumentConverter):
         return markdown
 
 
-IMAGE_ATTACHMENT_SUFFIXES = frozenset(
-    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".svg"}
-)
+# Shared mapping of image file suffix to MIME type. Derived from the same
+# single source of truth for DB eligibility, asset serving, and bundle catalogs.
+IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".svg": "image/svg+xml",
+}
+
+IMAGE_ATTACHMENT_SUFFIXES = frozenset(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES)
 
 # Converter ID that always owns image attachments.
 IMAGE_CONVERTER_ID = "vlm_image"
@@ -2117,8 +2130,13 @@ class ImageVlmConverter(BaseDocumentConverter):
                 )
             return None
 
-        alt_text = source_path.stem.replace("\n", " ").strip() or safe_name
-        model_attr = f' data-model="{model_used}"' if model_used else ""
+        # Neutralize Markdown-breaking characters in the alt text so the image
+        # link stays intact, and quote-escape the model id for the XML tag.
+        alt_text = re.sub(r"\s+", " ", re.sub(r"[\[\]()]+", " ", source_path.stem)).strip() or safe_name
+        escaped_model = html.escape(
+            re.sub(r"[\r\n]+", " ", str(model_used)), quote=True
+        )
+        model_attr = f' data-model="{escaped_model}"' if model_used else ""
         return (
             '<figure data-type="image" data-id="f1">\n'
             f"![{alt_text}](images/{safe_name})\n"

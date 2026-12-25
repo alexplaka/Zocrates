@@ -23,6 +23,26 @@ function _resolveAutoConverterFetch() {
   );
 }
 
+const IMAGE_CONTENT_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/tiff",
+  "image/svg+xml",
+];
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"];
+
+function isImageContent(contentType, filenameOrPath) {
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.startsWith("image/") || IMAGE_CONTENT_TYPES.includes(ct)) return true;
+  const name = String(filenameOrPath || "").toLowerCase();
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot + 1) : "";
+  return IMAGE_EXTENSIONS.includes(ext);
+}
+
 function getConverterDisplayName(converterId) {
   switch (converterId) {
     case "datalab":
@@ -32,6 +52,8 @@ function getConverterDisplayName(converterId) {
       return "Docling (Local)";
     case "markitdown":
       return "MarkItDown (Local)";
+    case "vlm_image":
+      return "VLM (Image)";
     default:
       return converterId;
   }
@@ -72,13 +94,7 @@ function isConvertibleAttachment(attItem) {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/bmp",
-    "image/tiff",
-    "image/svg+xml",
+    ...IMAGE_CONTENT_TYPES,
   ];
   const convertibleExts = [
     "pdf",
@@ -91,15 +107,7 @@ function isConvertibleAttachment(attItem) {
     "docx",
     "doc",
     "pptx",
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-    "tif",
-    "tiff",
-    "svg",
+    ...IMAGE_EXTENSIONS,
   ];
 
   if (convertibleTypes.includes(contentType) || convertibleExts.includes(ext)) {
@@ -546,7 +554,6 @@ var AutoConverter = {
         continue;
       }
       this._activeConversions.add(key);
-      this._convertedCache.add(key); // Mark converted immediately to prevent duplicate enqueues during slow network / conversion
 
       try {
         await this.convertSingleItem(key);
@@ -601,16 +608,20 @@ var AutoConverter = {
           } catch (e) {}
         }
         let serverUrl = this.getServerUrl();
+        let ingestOk = true;
         await fetchFn(`${serverUrl}/items/ingest`, {
           method: "POST",
           headers: this.getAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ item_keys: [key] }),
         }).catch((err) => {
-          this._convertedCache.delete(key);
+          ingestOk = false;
           Zotero.debug("Zocrates: AutoConverter failed to ingest metadata item " + key + ": " + err);
         });
-        Zotero.debug("Zocrates: AutoConverter ingested metadata-only item " + key);
-        setTimeout(() => this._convertedCache.delete(key), 60000);
+        if (ingestOk) {
+          this._convertedCache.add(key);
+          setTimeout(() => this._convertedCache.delete(key), 60000);
+          Zotero.debug("Zocrates: AutoConverter ingested metadata-only item " + key);
+        }
       }
       return;
     }
@@ -648,6 +659,7 @@ var AutoConverter = {
     let contentType = (attItem.attachmentContentType || "").toLowerCase();
     let leafName = (file.leafName || (file.path ? file.path.split(/[/\\]/).pop() : "") || "").toLowerCase();
     let isPdf = contentType === "application/pdf" || leafName.endsWith(".pdf");
+    let isImage = isImageContent(contentType, leafName);
     let isHtml =
       contentType === "text/html" ||
       leafName.endsWith(".html") ||
@@ -657,7 +669,9 @@ var AutoConverter = {
     let targetConverterId = activeConverterId;
     let usedFallback = false;
 
-    if (activeConverterId === "datalab" && !isPdf) {
+    if (isImage) {
+      targetConverterId = "vlm_image";
+    } else if (activeConverterId === "datalab" && !isPdf) {
       targetConverterId = fallbackId;
       usedFallback = true;
     }
@@ -730,11 +744,15 @@ var AutoConverter = {
           this._convertedCache.delete(key);
         }, 60000);
 
+        let reportedConverterId =
+          (typeof data.converter_id === "string" && data.converter_id) || targetConverterId;
+        let reportedEngineName = getConverterDisplayName(reportedConverterId);
+
         let notifMsg = "";
         if (usedFallback) {
-          notifMsg = `✅ Converted ${itemTypeDesc}: ${title} with ${engineName} [Datalab is PDF-only]`;
+          notifMsg = `✅ Converted ${itemTypeDesc}: ${title} with ${reportedEngineName} [Datalab is PDF-only]`;
         } else {
-          notifMsg = `✅ Converted new item: ${title} with ${engineName}`;
+          notifMsg = `✅ Converted new item: ${title} with ${reportedEngineName}`;
         }
 
         if (Zotero.Zocrates && Zotero.Zocrates.Notifier) {
@@ -746,8 +764,8 @@ var AutoConverter = {
             id: jobId,
             isSingleItem: true,
             status: "completed",
-            converterLabel: engineName,
-            converterId: targetConverterId,
+            converterLabel: reportedEngineName,
+            converterId: reportedConverterId,
             currentTitle: title,
             currentIndex: 1,
             total: 1,

@@ -1124,6 +1124,75 @@ class TestCostEstimateEndpoint:
                 assert "datalab_merge_cross_page" in data
                 assert data["datalab_merge_cross_page"] is False
 
+    def test_cost_estimate_routes_images_to_vlm_and_excludes_converted(
+        self, client, tmp_path
+    ) -> None:
+        from zocrates.rag.document_processor import _file_sha256
+
+        mock_syncer = MagicMock()
+        mock_syncer._zotero_data_dir = tmp_path
+        mock_syncer.processor.datalab_non_pdf_fallback = "markitdown"
+
+        pdf_path = tmp_path / "paper.pdf"
+        pdf_path.write_text("pdf content", encoding="utf-8")
+        img_path = tmp_path / "figure.png"
+        img_path.write_bytes(b"\x89PNG\r\n\x1a\nfakepng")
+        converted_img = tmp_path / "converted.png"
+        converted_img.write_bytes(b"\x89PNG\r\n\x1a\nfakepng2")
+
+        def att_for(key: str, ctype: str, path: Path) -> MagicMock:
+            m = MagicMock()
+            m.item_key = key
+            m.content_type = ctype
+            m.path = path
+            m.parent_item_id = None
+            m.parent_item_key = None
+            return m
+
+        attachments_map = {
+            "PDF_KEY": att_for("PDF_KEY", "application/pdf", pdf_path),
+            "IMG_KEY": att_for("IMG_KEY", "image/png", img_path),
+            "CONV_IMG_KEY": att_for("CONV_IMG_KEY", "image/png", converted_img),
+        }
+        mock_syncer.db.get_item_by_key.return_value = None
+        mock_syncer.db.get_attachment_by_key.side_effect = attachments_map.get
+
+        conv_hash = _file_sha256(converted_img)
+
+        def get_meta(key: str):
+            if key == "CONV_IMG_KEY":
+                return {"converter_id": "vlm_image", "source_hash": conv_hash}
+            return None
+
+        mock_syncer.processor.get_metadata.side_effect = get_meta
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer), \
+             patch("zocrates.rag.pdf_utils.count_pdf_pages", return_value=4):
+            res = client.get(
+                "/cost-estimate?converter_id=datalab&item_keys=PDF_KEY,IMG_KEY,CONV_IMG_KEY"
+            )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["target_documents"] == 3
+        assert data["image_target_count"] == 2
+        assert data["image_converter_id"] == "vlm_image"
+        assert data["already_converted_count"] == 1
+        assert data["non_pdf_already_converted_count"] == 0
+        assert data["non_pdf_target_count"] == 0
+        assert data["eligible_documents"] == 2
+        assert data["total_pages"] == 4
+        assert data["estimated_cost_usd"] > 0
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer), \
+             patch("zocrates.rag.pdf_utils.count_pdf_pages", return_value=4):
+            res_forced = client.get(
+                "/cost-estimate?converter_id=datalab&item_keys=PDF_KEY,IMG_KEY,CONV_IMG_KEY&force=true"
+            )
+        assert res_forced.status_code == 200
+        data_forced = res_forced.json()
+        assert data_forced["already_converted_count"] == 0
+        assert data_forced["eligible_documents"] == 3
+
 
 class TestBatchConvertEndpoint:
     """Verify POST /batch-convert endpoint."""
@@ -1780,6 +1849,112 @@ class TestBatchConvertEndpoint:
             assert events[5]["data"]["failed_items"][0]["item_key"] == "ATT_BAD"
 
             mock_syncer.processor.record_failure.assert_called_once()
+
+
+class TestImageConversionFailureReasons:
+    """Explicit conversion paths surface VLM image failure reasons."""
+
+    @staticmethod
+    def _make_image_syncer(tmp_path: Path):
+        from zocrates.rag.document_processor import DocumentProcessor
+
+        image_path = tmp_path / "diagram.png"
+        image_path.write_bytes(b"\x89PNG\r\n\x1a\nFAKEPIXELS")
+        processor = DocumentProcessor(cache_dir=tmp_path / "corpus")
+
+        mock_syncer = MagicMock()
+        mock_syncer._zotero_data_dir = tmp_path
+        mock_syncer.processor = processor
+        mock_syncer.store = MagicMock()
+
+        mock_att = MagicMock()
+        mock_att.item_key = "IMG_KEY"
+        mock_att.parent_item_key = None
+        mock_att.item_id = 42
+        mock_att.parent_item_id = None
+        mock_att.content_type = "image/png"
+        mock_att.path = image_path
+
+        mock_syncer.db.get_item_by_key.return_value = None
+        mock_syncer.db.get_attachment_by_key.return_value = mock_att
+        mock_syncer.db.get_item.return_value = None
+        mock_syncer.db.get_attachments.return_value = []
+        return mock_syncer, processor
+
+    @staticmethod
+    def _mock_captioner(caption, model, reason, enabled: bool = True):
+        instance = MagicMock()
+        instance.enabled = enabled
+        instance.model = "test/model"
+        instance.caption_image_detailed.return_value = (
+            caption,
+            model,
+            "vlm_remote",
+            reason,
+        )
+        return instance
+
+    @pytest.mark.parametrize(
+        ("enabled", "caption", "model", "reason", "expected_phrase"),
+        [
+            (False, None, "", None, "disabled"),
+            (True, None, "test/model", "decorative", "classified"),
+            (True, None, "", "failed", "captioning failed"),
+        ],
+    )
+    def test_convert_endpoint_surfaces_vlm_image_failure_reason(
+        self, client, tmp_path, enabled, caption, model, reason, expected_phrase
+    ) -> None:
+        mock_syncer, processor = self._make_image_syncer(tmp_path)
+        captioner = self._mock_captioner(caption, model, reason, enabled=enabled)
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer), \
+             patch("zocrates.rag.vlm_captioner.VLMCaptioner", return_value=captioner):
+            res = client.post("/convert/IMG_KEY", json={"converter_id": "markitdown"})
+
+        assert res.status_code == 500
+        detail = res.json()["detail"]
+        assert detail["converter_id"] == "vlm_image"
+        assert expected_phrase in detail["message"].lower()
+        failures = processor.get_failures("IMG_KEY")
+        assert "vlm_image" in failures
+        assert expected_phrase in failures["vlm_image"]["error_message"].lower()
+
+    @pytest.mark.parametrize(
+        ("enabled", "caption", "model", "reason", "expected_phrase"),
+        [
+            (False, None, "", None, "disabled"),
+            (True, None, "test/model", "decorative", "classified"),
+            (True, None, "", "failed", "captioning failed"),
+        ],
+    )
+    def test_batch_convert_surfaces_vlm_image_failure_reason(
+        self, client, tmp_path, enabled, caption, model, reason, expected_phrase
+    ) -> None:
+        mock_syncer, processor = self._make_image_syncer(tmp_path)
+        captioner = self._mock_captioner(caption, model, reason, enabled=enabled)
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer), \
+             patch("zocrates.rag.vlm_captioner.VLMCaptioner", return_value=captioner):
+            res = client.post(
+                "/batch-convert",
+                json={"item_keys": ["IMG_KEY"], "converter_id": "markitdown"},
+            )
+
+        assert res.status_code == 200
+        events = parse_sse_events(res.text)
+        failed_events = [
+            e for e in events
+            if e.get("event") == "progress" and e["data"].get("status") == "failed"
+        ]
+        assert len(failed_events) == 1
+        assert failed_events[0]["data"]["converter_id"] == "vlm_image"
+        assert expected_phrase in failed_events[0]["data"]["error"].lower()
+        assert events[-1]["event"] == "complete"
+        assert events[-1]["data"]["failed"] == 1
+        failures = processor.get_failures("IMG_KEY")
+        assert "vlm_image" in failures
+        assert expected_phrase in failures["vlm_image"]["error_message"].lower()
 
 
 class TestLLMEndpoints:

@@ -480,14 +480,19 @@ class VLMCaptioner:
             ``"decorative"`` when the model judged the image decorative/blank/
             unreadable, or ``"failed"`` when no model produced a response.
         """
-        if self.provider == "ollama":
-            caption, model = self._caption_with_ollama(image_path)
-            source = "vlm_local"
-        else:
-            caption, model = self._caption_with_openrouter(
-                image_path, api_key=api_key, disable_reasoning=disable_reasoning
+        source = "vlm_local" if self.provider == "ollama" else "vlm_remote"
+        try:
+            if self.provider == "ollama":
+                caption, model = self._caption_with_ollama(image_path)
+            else:
+                caption, model = self._caption_with_openrouter(
+                    image_path, api_key=api_key, disable_reasoning=disable_reasoning
+                )
+        except Exception as exc:
+            logger.warning(
+                "VLM caption dispatch failed for %s: %s", image_path.name, exc
             )
-            source = "vlm_remote"
+            caption, model = None, ""
 
         if caption:
             return caption, model, source, None

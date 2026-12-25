@@ -180,34 +180,34 @@ def resolve_active_item_entry(
         entry["year"] = item_obj.year
     if children:
         entry["children"] = children
-    else:
-        inline_text = resolve_image_attachment_inline(syncer, key)
-        if inline_text:
-            entry["inline_text"] = inline_text
+    inline_text = resolve_image_attachment_inline(syncer, key)
+    if inline_text:
+        entry["inline_text"] = inline_text
     return entry
 
 
-def _extract_figure_description(markdown: str) -> str:
+def _extract_figure_description(markdown: str) -> str | None:
     """Return the VLM figure description embedded in an image bundle document.
 
     Args:
         markdown: Full bundle document (frontmatter + figure block).
 
     Returns:
-        Single-line description capped at ``INLINE_DESCRIPTION_MAX_CHARS``.
+        Single-line description capped at ``INLINE_DESCRIPTION_MAX_CHARS``, or
+        None when the document carries no ``<synthetic_caption>`` block.
     """
     match = re.search(
         r"<synthetic_caption\b[^>]*>([\s\S]*?)</synthetic_caption>",
         markdown,
         re.IGNORECASE,
     )
-    text = match.group(1) if match else markdown
     if not match:
-        text = re.sub(r"^---[\s\S]*?---\s*", "", text)
-        text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
+        return None
+    text = re.sub(r"\s+", " ", match.group(1)).strip()
+    if not text:
+        return None
     if len(text) > INLINE_DESCRIPTION_MAX_CHARS:
-        text = text[:INLINE_DESCRIPTION_MAX_CHARS].rstrip() + "\u2026"
+        text = text[: INLINE_DESCRIPTION_MAX_CHARS - 1].rstrip() + "\u2026"
     return text
 
 
@@ -219,14 +219,16 @@ def resolve_image_attachment_inline(syncer: Any, key: str) -> str | None:
         key: Zotero item key of the selected attachment.
 
     Returns:
-        The VLM figure description, or None when ``key`` is not a converted
-        image bundle.
+        The VLM figure description, or None when ``key`` is not a bundle
+        produced by the VLM image converter.
     """
+    from zocrates.rag.document_converters import IMAGE_CONVERTER_ID
+
     try:
         meta = syncer.processor.get_metadata(key)
     except Exception:
         return None
-    if not meta or not str(meta.get("content_type", "")).startswith("image/"):
+    if not meta or meta.get("converter_id") != IMAGE_CONVERTER_ID:
         return None
     try:
         doc_path = syncer.processor._cache_dir / key / "document.md"
@@ -235,7 +237,7 @@ def resolve_image_attachment_inline(syncer: Any, key: str) -> str | None:
         markdown = doc_path.read_text(encoding="utf-8", errors="replace")
     except Exception:
         return None
-    return _extract_figure_description(markdown) or None
+    return _extract_figure_description(markdown)
 
 
 def _clean_author_name(name: str) -> str:

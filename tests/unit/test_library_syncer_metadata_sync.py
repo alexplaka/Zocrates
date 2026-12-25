@@ -93,6 +93,29 @@ def _add_zotero_article(
         conn.commit()
 
 
+def _add_zotero_attachment(
+    sqlite_path: Path,
+    item_id: int,
+    item_key: str,
+    parent_item_id: int | None,
+    content_type: str,
+    path: str,
+) -> None:
+    """Insert a file attachment row into the mock Zotero database."""
+    with sqlite3.connect(str(sqlite_path)) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO items (itemID, itemTypeID, key, clientDateModified, dateModified) "
+            "VALUES (?, 2, ?, '2026-08-20 12:00:00', '2026-08-20 12:00:00')",
+            (item_id, item_key),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO itemAttachments (itemID, parentItemID, contentType, path) "
+            "VALUES (?, ?, ?, ?)",
+            (item_id, parent_item_id, content_type, path),
+        )
+        conn.commit()
+
+
 def _create_mock_bundle(
     cache_dir: Path,
     item_key: str,
@@ -270,6 +293,51 @@ async def test_library_syncer_full_sync_staleness_error_graceful(mock_syncer_env
     assert syncer.sync_metadata_staleness.called
     assert "metadata_refreshed" in summary
     assert summary["metadata_refreshed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_full_sync_retains_empty_mime_image_bundle(mock_syncer_environment):
+    """An empty-MIME image attachment stays in active_keys and is not orphan-purged."""
+    syncer, zotero_dir, cache_dir, sqlite_path = mock_syncer_environment
+
+    _add_zotero_article(
+        sqlite_path,
+        item_id=1,
+        item_key="P_IMG",
+        title="Image Paper",
+        creators=[("Ada", "Lovelace")],
+    )
+    _add_zotero_attachment(
+        sqlite_path,
+        item_id=20,
+        item_key="ATT_IMG",
+        parent_item_id=1,
+        content_type="",
+        path="storage:diagram.png",
+    )
+    _create_mock_bundle(
+        cache_dir,
+        "ATT_IMG",
+        "P_IMG",
+        "Image Paper",
+        datetime.now(timezone.utc).isoformat(),
+    )
+
+    syncer.sync_metadata_staleness = MagicMock(
+        return_value={"total": 1, "updated": 0, "skipped": 1, "errored": 0}
+    )
+    syncer._ingest_item = AsyncMock(return_value="skipped")
+    syncer._ingest_standalone_note = AsyncMock(return_value="skipped")
+    syncer._ingest_standalone_attachment = AsyncMock(return_value="skipped")
+    syncer.processor.list_cached_keys = MagicMock(return_value=["ATT_IMG"])
+    syncer.processor.get_all_meta_keys = MagicMock(return_value={"ATT_IMG"})
+    syncer.store.get_all_item_keys = MagicMock(return_value={"ATT_IMG"})
+    syncer.purge_item = MagicMock()
+
+    summary = await syncer.full_sync()
+
+    syncer.purge_item.assert_not_called()
+    assert summary["orphans_cleaned"] == 0
 
 
 def test_post_register_launches_background_sweep(tmp_path: Path):

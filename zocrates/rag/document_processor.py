@@ -680,7 +680,9 @@ class DocumentProcessor:
                     )
                 return None
 
-            if callable(getattr(converter, "get_error", None)):
+            get_error = getattr(converter, "get_error", None)
+            if callable(get_error):
+                get_error(item_key)
                 self.clear_failure(item_key, converter.converter_id)
 
             full_md = self._save_to_cache(
@@ -813,12 +815,15 @@ class DocumentProcessor:
                 shutil.rmtree(tmp_dir)
             tmp_dir.mkdir(parents=True)
 
+            get_converter_error = getattr(converter, "get_error", None)
             try:
                 markdown = converter.convert(
                     item_key, source_path, content_type, tmp_dir, options=effective_options
                 )
             except Exception as exc:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
+                if callable(get_converter_error):
+                    get_converter_error(item_key)
                 self.record_failure(item_key, converter_id, str(exc), current_hash)
                 raise RuntimeError(
                     f"Converter '{converter_id}' failed for {source_path}: {exc}"
@@ -826,9 +831,19 @@ class DocumentProcessor:
 
             if markdown is None:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
-                err_msg = f"Converter '{converter_id}' returned empty content for {source_path}"
+                detailed_error = (
+                    get_converter_error(item_key)
+                    if callable(get_converter_error)
+                    else None
+                )
+                err_msg = detailed_error or (
+                    f"Converter '{converter_id}' returned empty content for {source_path}"
+                )
                 self.record_failure(item_key, converter_id, err_msg, current_hash)
                 raise RuntimeError(err_msg)
+
+            if callable(get_converter_error):
+                get_converter_error(item_key)
 
             # Conversion succeeded -- destroy old bundle and swap in the new one
             item_dir = self._cache_dir / item_key

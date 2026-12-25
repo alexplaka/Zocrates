@@ -177,7 +177,51 @@ async function runTests() {
     assert.strictEqual(AutoConverter.getConverterDisplayName("docling_local"), "Docling (Local)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("docling"), "Docling (Local)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("markitdown"), "MarkItDown (Local)");
+    assert.strictEqual(AutoConverter.getConverterDisplayName("vlm_image"), "VLM (Image)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("custom_engine"), "custom_engine");
+  });
+
+  await testAsync("processQueue: failed conversion does not block a later re-enqueue", async () => {
+    AutoConverter.destroy();
+    const attItem = {
+      key: "ATT_RETRY_KEY",
+      parentItemID: null,
+      isAttachment: () => true,
+      attachmentContentType: "application/pdf",
+      getFilename: () => "paper.pdf",
+    };
+    const originalConvert = AutoConverter.convertSingleItem;
+    let attempts = 0;
+    AutoConverter.convertSingleItem = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("transient VLM failure");
+    };
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    try {
+      AutoConverter.enqueueItem(attItem);
+      await flush();
+      assert.strictEqual(attempts, 1, "First conversion attempt should run");
+      assert.strictEqual(
+        AutoConverter._convertedCache.has(attItem.key),
+        false,
+        "A failed conversion must not mark the key as converted"
+      );
+      assert.strictEqual(
+        AutoConverter._activeConversions.has(attItem.key),
+        false,
+        "The in-flight marker must be cleared after failure"
+      );
+
+      AutoConverter.enqueueItem(attItem);
+      await flush();
+      assert.strictEqual(attempts, 2, "Re-enqueue after failure must retry conversion");
+    } finally {
+      AutoConverter.convertSingleItem = originalConvert;
+      AutoConverter.destroy();
+    }
   });
 
   // 5. Deletion & Rematerialization

@@ -421,6 +421,28 @@ class TestOpenRouterAndOllamaCaptioning:
         assert model == ""
         assert reason == "failed"
 
+    def test_malformed_image_encoding_error_is_reported_as_failed(self, tmp_path):
+        bad_path = tmp_path / "broken.png"
+        bad_path.write_bytes(b"not an image at all")
+
+        remote = VLMCaptioner(openrouter_api_key="sk-test-key", model="openrouter/primary")
+        caption, model, source, reason = remote.caption_image_detailed(bad_path)
+        assert caption is None
+        assert model == ""
+        assert source == "vlm_remote"
+        assert reason == "failed"
+
+        local = VLMCaptioner(
+            provider="ollama",
+            local_model="llava:7b",
+            ollama_host="http://localhost:11434",
+        )
+        caption2, model2, source2, reason2 = local.caption_image_detailed(bad_path)
+        assert caption2 is None
+        assert model2 == ""
+        assert source2 == "vlm_local"
+        assert reason2 == "failed"
+
 
 class TestEnrichBundleImagesE2E:
     @patch.object(VLMCaptioner, "caption_image")

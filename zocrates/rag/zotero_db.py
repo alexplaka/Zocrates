@@ -39,6 +39,54 @@ CONVERTIBLE_CONTENT_TYPES: tuple[str, ...] = (
     "image/svg+xml",
 )
 
+# Document suffixes mapped to their MIME types for attachments whose Zotero
+# contentType is missing or generic. Image suffixes reuse the shared map in
+# ``zocrates.rag.document_converters`` so DB eligibility, converter dispatch,
+# asset serving, and bundle catalogs cannot drift apart.
+_DOCUMENT_SUFFIX_CONTENT_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".txt": "text/plain",
+}
+
+
+def _is_eligible_attachment(
+    content_type: str,
+    resolved_path: Path | None,
+    content_types: tuple[str, ...],
+) -> bool:
+    """Return True when an attachment MIME or resolved suffix is allowed.
+
+    Zotero sometimes stores an empty or generic ``contentType`` for image
+    attachments; resolving the path first lets the shared image suffix table
+    decide eligibility consistently with the converter layer.
+
+    Args:
+        content_type: MIME type recorded in ``itemAttachments.contentType``.
+        resolved_path: Resolved attachment path on disk, or None.
+        content_types: Allowed MIME types for the caller.
+
+    Returns:
+        True when the MIME is allowed directly or the resolved suffix maps to
+        an allowed MIME.
+    """
+    if content_type in content_types:
+        return True
+    if resolved_path is None:
+        return False
+    suffix = resolved_path.suffix.lower()
+    mapped_type = _DOCUMENT_SUFFIX_CONTENT_TYPES.get(suffix)
+    if mapped_type is None:
+        from zocrates.rag.document_converters import (
+            IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES,
+        )
+
+        mapped_type = IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.get(suffix)
+    return mapped_type is not None and mapped_type in content_types
+
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
@@ -949,9 +997,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             raw_title = (row["attachmentTitle"] or "").strip()
             filename = (resolved.name if resolved and resolved.name else "")
             if raw_title and filename and raw_title.lower() != filename.lower():
@@ -1006,9 +1054,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             attachments.append(
                 ZoteroAttachment(
                     item_id=row["itemID"],
@@ -1052,9 +1100,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             attachments.append(
                 ZoteroAttachment(
                     item_id=row["itemID"],
