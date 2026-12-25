@@ -202,6 +202,7 @@ Zocrates treats academic attribution and epistemic honesty as an absolute priori
 * **Dense Visual Descriptions**: Automatically extracts charts, plots, and diagrams from converted papers and enriches uncaptioned figures using Vision-Language Models.
 * **Dual Indexing**: Descriptions are injected into `<figure data-type="image">` blocks as `<synthetic_caption>` sections and indexed in both ChromaDB dense vectors and SQLite FTS5 full-text search.
 * **Zero Redundant Calls**: Captions are cached in `image_captions.json` to prevent unnecessary inference calls.
+* **Standalone Image Attachments**: Adding a PNG, JPEG, GIF, WebP, BMP, TIFF, or SVG attachment to Zotero ingests it through the same pipeline: the image is described by the Vision-Language Model into a `<figure>` block, packaged as its own OKF bundle (source image copied into `images/`), indexed as frontmatter + figure chunks, and connected in the paper relations graph like any other attachment. Images also work as chat context chips, where the extracted description is inlined for the agent. Requires VLM captioning to be enabled with a vision-capable model; a disabled captioner, a blank/decorative image, or a provider error is reported as a named conversion failure in the item pane.
 
 ### Paper Relations Graph Visualizer
 * **Strictly Local & Deterministic**: Generated 100% locally on your machine using deterministic algorithms (statistical keyphrase extraction and reciprocal rank fusion hybrid scoring) requiring **zero LLM calls and zero cloud requests**.
@@ -365,7 +366,7 @@ Integration tests (`tests/integration`) exercise complete multi-agent workflows 
 ### Subsystem Verification Highlights
 * **Agent & Tool Tests**: Tool budgets, circuit breakers, coordinator state deltas, and ReAct isolation scopes.
 * **RAG & Chunking**: Substantive chunk filtering, cross-encoder rerankers, hybrid Jina embeddings, and SQLite FTS5 BM25 search.
-* **Document Converters**: MarkItDown, Docling, and Datalab layout parsing, OKF bundle layout invariants, and ToC generation.
+* **Document Converters**: MarkItDown, Docling, and Datalab layout parsing, VLM image description, OKF bundle layout invariants, and ToC generation.
 * **Security & Auth**: 256-bit loopback token authentication, strict CORS isolation, Gecko `SystemPrincipal` XSS sanitization, and path traversal containment.
 * **MCP Server Bridge**: Wire hygiene over `stdio`, resource templates, literature review prompts, and concurrency locks.
 
