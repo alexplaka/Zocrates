@@ -126,6 +126,8 @@ var BatchConverter = {
         return "Docling (Local)";
       case "markitdown":
         return "MarkItDown (Local)";
+      case "vlm_image":
+        return "VLM (Image)";
       default:
         return converterId;
     }
@@ -178,8 +180,32 @@ var BatchConverter = {
         "application/xhtml+xml",
         "text/plain",
         "text/markdown",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+        "image/svg+xml",
       ];
-      const convertibleExts = ["pdf", "html", "htm", "xhtml", "txt", "md", "markdown"];
+      const convertibleExts = [
+        "pdf",
+        "html",
+        "htm",
+        "xhtml",
+        "txt",
+        "md",
+        "markdown",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "webp",
+        "bmp",
+        "tif",
+        "tiff",
+        "svg",
+      ];
       return convertibleTypes.includes(contentType) || convertibleExts.includes(ext);
     };
   

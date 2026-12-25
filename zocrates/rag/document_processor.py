@@ -35,6 +35,7 @@ from zocrates.rag.document_converters import (
     DatalabConverter,
     DirectReadConverter,
     DoclingLocalConverter,
+    ImageVlmConverter,
     MarkItDownConverter,
     wrap_standalone_markdown_tables,
 )
@@ -551,6 +552,7 @@ class DocumentProcessor:
         if converters is None:
             self._converters: list[BaseDocumentConverter] = [
                 DirectReadConverter(),
+                ImageVlmConverter(self._zotero_data_dir),
                 MarkItDownConverter(),
                 DoclingLocalConverter(),
                 DatalabConverter(),
@@ -670,7 +672,16 @@ class DocumentProcessor:
 
             markdown = self._run_converter(converter, item_key, source_path, content_type)
             if markdown is None:
+                get_error = getattr(converter, "get_error", None)
+                error_message = get_error(item_key) if callable(get_error) else None
+                if error_message:
+                    self.record_failure(
+                        item_key, converter.converter_id, error_message, current_hash
+                    )
                 return None
+
+            if callable(getattr(converter, "get_error", None)):
+                self.clear_failure(item_key, converter.converter_id)
 
             full_md = self._save_to_cache(
                 item_key, source_path, content_type, current_hash, markdown,
@@ -1165,6 +1176,32 @@ class DocumentProcessor:
             f"Available: {registered}"
         )
 
+    def _image_converter_for(
+            self, content_type: str | None, source_path: Path | None
+    ) -> BaseDocumentConverter | None:
+        """Return the registered VLM image converter when it claims the file.
+
+        Image attachments are always owned by the VLM converter: every other
+        engine (including the MarkItDown catch-all) would produce unusable text
+        from raw pixels.
+
+        Args:
+            content_type: MIME type of the attachment.
+            source_path: Path to the attachment on disk.
+
+        Returns:
+            The image converter, or None when no registered converter claims
+            image content or the attachment is not an image.
+        """
+        if source_path is None:
+            return None
+        for converter in self._converters:
+            if converter.converter_id == "vlm_image" and converter.supports(
+                content_type or "", source_path
+            ):
+                return converter
+        return None
+
     def _resolve_converter(
             self, content_type: str, source_path: Path
     ) -> BaseDocumentConverter | None:
@@ -1173,6 +1210,10 @@ class DocumentProcessor:
         Tries the active converter first. If it doesn't support the content
         type, falls back to the priority chain with a log notification.
         """
+        image_converter = self._image_converter_for(content_type, source_path)
+        if image_converter is not None:
+            return image_converter
+
         # Try active converter first
         if self._document_converter_id is not None:
             for converter in self._converters:

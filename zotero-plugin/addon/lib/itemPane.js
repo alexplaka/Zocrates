@@ -929,9 +929,11 @@ var ZocratesItemPane = {
       controlsBox.style.cssText = "margin-top: 10px; border-top: 1px solid var(--zotero-border-color, #e5e7eb); padding-top: 10px;";
 
       let isPdf = (att.content_type === "application/pdf") || (att.filename && att.filename.toLowerCase().endsWith(".pdf"));
+      let isImage = String(att.content_type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(att.filename || "");
       let filteredConverters = availableConverters.filter(conv => {
         if (conv.id === "direct_read") return false;
         if (!isPdf && conv.id === "datalab") return false;
+        if (!isImage && conv.id === "vlm_image") return false;
         return true;
       });
 
@@ -953,6 +955,7 @@ var ZocratesItemPane = {
           "docling_local": "Docling (Local)",
           "docling": "Docling (Local)",
           "datalab": "Datalab (Cloud)",
+          "vlm_image": "VLM (Image)",
         };
 
         filteredConverters.forEach(conv => {

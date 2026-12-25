@@ -1126,6 +1126,7 @@ async def list_converters() -> dict:
         DatalabConverter,
         DirectReadConverter,
         DoclingLocalConverter,
+        ImageVlmConverter,
         MarkItDownConverter,
     )
 
@@ -1142,6 +1143,7 @@ async def list_converters() -> dict:
     except RuntimeError:
         converters_list = [
             DirectReadConverter(),
+            ImageVlmConverter(),
             DoclingLocalConverter(),
             MarkItDownConverter(),
             DatalabConverter(),
@@ -1733,6 +1735,14 @@ async def _convert_single_attachment(
     effective_id = active_id
     if active_id == "datalab" and not is_pdf:
         effective_id = syncer.processor.datalab_non_pdf_fallback or "markitdown"
+    # Image attachments are always described by the VLM converter.
+    from zocrates.rag.document_converters import (
+        IMAGE_CONVERTER_ID,
+        is_image_attachment,
+    )
+
+    if is_image_attachment(attachment.content_type, attachment.path):
+        effective_id = IMAGE_CONVERTER_ID
 
     force = request.force if request else False
     effective_mode: str | None = None
@@ -2518,6 +2528,14 @@ async def batch_convert(
                 effective_id = syncer.processor.datalab_non_pdf_fallback or "markitdown"
             else:
                 effective_id = active_id
+            # Image attachments are always described by the VLM converter.
+            from zocrates.rag.document_converters import (
+                IMAGE_CONVERTER_ID,
+                is_image_attachment,
+            )
+
+            if is_image_attachment(att.content_type, att.path):
+                effective_id = IMAGE_CONVERTER_ID
 
             # Check if already converted with effective converter (incremental filtering)
             if not batch_req.force:

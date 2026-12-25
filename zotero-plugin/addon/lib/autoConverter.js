@@ -72,6 +72,13 @@ function isConvertibleAttachment(attItem) {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/svg+xml",
   ];
   const convertibleExts = [
     "pdf",
@@ -84,6 +91,15 @@ function isConvertibleAttachment(attItem) {
     "docx",
     "doc",
     "pptx",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+    "tif",
+    "tiff",
+    "svg",
   ];
 
   if (convertibleTypes.includes(contentType) || convertibleExts.includes(ext)) {

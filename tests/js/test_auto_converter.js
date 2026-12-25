@@ -87,7 +87,6 @@ async function runTests() {
     const nonConvertible = [
       { contentType: "application/x-msdownload", filename: "setup.exe" },
       { contentType: "application/zip", filename: "data.zip" },
-      { contentType: "image/png", filename: "photo.png" },
       { contentType: "audio/mpeg", filename: "podcast.mp3" },
     ];
 
@@ -107,6 +106,27 @@ async function runTests() {
     // Null or non-attachment
     assert.strictEqual(AutoConverter.isConvertibleAttachment(null), false);
     assert.strictEqual(AutoConverter.isConvertibleAttachment({ isAttachment: () => false }), false);
+  });
+
+  test("isConvertibleAttachment: accepts image attachments for VLM ingestion", () => {
+    const images = [
+      { contentType: "image/png", filename: "photo.png" },
+      { contentType: "image/jpeg", filename: "scan.jpg" },
+      { contentType: "", filename: "diagram.svg" },
+    ];
+
+    for (const f of images) {
+      const item = {
+        isAttachment: () => true,
+        attachmentContentType: f.contentType,
+        getFilename: () => f.filename,
+      };
+      assert.strictEqual(
+        AutoConverter.isConvertibleAttachment(item),
+        true,
+        `Expected ${f.filename} (${f.contentType}) to be convertible`
+      );
+    }
   });
 
   // 3. resolveItemTitle

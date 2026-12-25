@@ -24,6 +24,21 @@ from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
+# Attachment MIME types Zocrates knows how to ingest (converted into OKF bundles).
+CONVERTIBLE_CONTENT_TYPES: tuple[str, ...] = (
+    "application/pdf",
+    "text/html",
+    "text/markdown",
+    "text/plain",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/svg+xml",
+)
+
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
@@ -892,7 +907,7 @@ class ZoteroDB:
     def get_attachments(
         self,
         parent_item_id: int,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return file attachments for a given parent item.
 
@@ -962,7 +977,7 @@ class ZoteroDB:
 
     def get_all_attachments(
         self,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return all file attachments with a parent item across the library.
 
@@ -1008,7 +1023,7 @@ class ZoteroDB:
 
     def get_standalone_attachments(
         self,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return standalone file attachments (attachments without a parent item).
 

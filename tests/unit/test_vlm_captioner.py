@@ -391,6 +391,36 @@ class TestOpenRouterAndOllamaCaptioning:
         assert source == "vlm_local"
         assert mock_post.call_count == 1
 
+    @patch("litellm.completion")
+    def test_decorative_verdict_is_reported_as_decorative(self, mock_completion, tmp_path):
+        """A model-answered [DECORATIVE] verdict is not an infrastructure failure."""
+        mock_msg = MagicMock()
+        mock_msg.content = "[DECORATIVE]"
+        mock_choice = MagicMock()
+        mock_choice.message = mock_msg
+        mock_resp = MagicMock()
+        mock_resp.choices = [mock_choice]
+        mock_completion.return_value = mock_resp
+
+        captioner = VLMCaptioner(openrouter_api_key="sk-test-key", model="openrouter/primary")
+        img_path = _create_test_image(tmp_path / "blank.png", width=300, height=300)
+
+        caption, model, source, reason = captioner.caption_image_detailed(img_path)
+        assert caption is None
+        assert model == "openrouter/primary"
+        assert source == "vlm_remote"
+        assert reason == "decorative"
+
+    @patch("litellm.completion", side_effect=RuntimeError("provider down"))
+    def test_provider_error_is_reported_as_failed(self, mock_completion, tmp_path):
+        captioner = VLMCaptioner(openrouter_api_key="sk-test-key", model="openrouter/primary")
+        img_path = _create_test_image(tmp_path / "fig.png", width=300, height=300)
+
+        caption, model, source, reason = captioner.caption_image_detailed(img_path)
+        assert caption is None
+        assert model == ""
+        assert reason == "failed"
+
 
 class TestEnrichBundleImagesE2E:
     @patch.object(VLMCaptioner, "caption_image")
