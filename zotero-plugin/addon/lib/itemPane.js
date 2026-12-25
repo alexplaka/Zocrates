@@ -929,7 +929,22 @@ var ZocratesItemPane = {
       controlsBox.style.cssText = "margin-top: 10px; border-top: 1px solid var(--zotero-border-color, #e5e7eb); padding-top: 10px;";
 
       let isPdf = (att.content_type === "application/pdf") || (att.filename && att.filename.toLowerCase().endsWith(".pdf"));
-      let isImage = String(att.content_type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(att.filename || "");
+      // Mirrors the backend's is_image_attachment(): an explicit non-generic MIME
+      // type wins; the extension is only a fallback when no usable MIME was recorded.
+      let imageCt = String(att.content_type || "").trim().toLowerCase();
+      let imageExtMatch = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(att.filename || "");
+      const IMAGE_MIME_TYPES = [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+        "image/svg+xml",
+      ];
+      let isImage = imageCt && imageCt !== "application/octet-stream"
+        ? IMAGE_MIME_TYPES.includes(imageCt)
+        : imageExtMatch;
       let filteredConverters = availableConverters.filter(conv => {
         if (conv.id === "direct_read") return false;
         // Images are owned exclusively by the VLM image converter.

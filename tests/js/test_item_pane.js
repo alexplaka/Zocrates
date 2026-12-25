@@ -243,6 +243,59 @@ async function runTests() {
     );
   });
 
+  await testAsync("onRender: explicit non-image MIME wins over an image-looking filename", async () => {
+    const body = createMockElement("div");
+    body.ownerDocument = env.document;
+    const mockItem = {
+      key: "ATT_ZIP_NAMED_PNG",
+      isAttachment: () => true,
+      isRegularItem: () => false,
+    };
+    const statusPayload = {
+      attachments: [
+        {
+          item_key: "ATT_ZIP_NAMED_PNG",
+          filename: "archive.png",
+          content_type: "application/zip",
+          is_cached: false,
+          is_indexed: false,
+          metadata: null,
+        },
+      ],
+    };
+    const convertersPayload = {
+      converters: [
+        { id: "markitdown", name: "markitdown", version: "1.0.0" },
+        { id: "docling_local", name: "docling_local", version: "1.0.0" },
+        { id: "vlm_image", name: "vlm_image", version: "1.0.0" },
+      ],
+    };
+
+    const originalFetch = global.fetch;
+    global.fetch = async (url) => {
+      if (String(url).includes("/items/")) {
+        return { ok: true, json: async () => statusPayload };
+      }
+      return { ok: true, json: async () => convertersPayload };
+    };
+
+    try {
+      await ZocratesItemPane.onRender({ body, item: mockItem });
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const select = body.querySelector(".zocrates-converter-select");
+    assert.ok(select, "Converter select should render for the attachment");
+    const optionIds = select.children.map((opt) => opt.value);
+    assert.strictEqual(
+      optionIds.includes("vlm_image"),
+      false,
+      "A non-image MIME type must not be offered the VLM image engine"
+    );
+    assert.ok(optionIds.includes("markitdown"), "Document engines should remain listed");
+  });
+
   await testAsync("onRender: already-converted image stays re-convertible with the VLM engine", async () => {
     const body = createMockElement("div");
     body.ownerDocument = env.document;

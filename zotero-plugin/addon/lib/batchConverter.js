@@ -206,7 +206,16 @@ var BatchConverter = {
         "tiff",
         "svg",
       ];
-      return convertibleTypes.includes(contentType) || convertibleExts.includes(ext);
+      if (convertibleTypes.includes(contentType)) {
+        return true;
+      }
+      if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "gif" ||
+          ext === "webp" || ext === "bmp" || ext === "tif" || ext === "tiff" || ext === "svg") {
+        // Explicit non-image MIME types win over an image-looking extension,
+        // matching the backend's is_image_attachment() contract.
+        return !contentType || contentType === "application/octet-stream";
+      }
+      return convertibleExts.includes(ext);
     };
   
     /**

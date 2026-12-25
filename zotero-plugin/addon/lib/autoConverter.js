@@ -34,9 +34,16 @@ const IMAGE_CONTENT_TYPES = [
 ];
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"];
 
+const GENERIC_ATTACHMENT_CONTENT_TYPES = ["", "application/octet-stream"];
+
+// Mirrors the backend's is_image_attachment(): an explicit non-generic MIME type
+// always wins, and the file extension is only consulted when Zotero recorded no
+// usable MIME type.
 function isImageContent(contentType, filenameOrPath) {
-  const ct = String(contentType || "").toLowerCase();
-  if (ct.startsWith("image/") || IMAGE_CONTENT_TYPES.includes(ct)) return true;
+  const ct = String(contentType || "").trim().toLowerCase();
+  if (ct && !GENERIC_ATTACHMENT_CONTENT_TYPES.includes(ct)) {
+    return IMAGE_CONTENT_TYPES.includes(ct);
+  }
   const name = String(filenameOrPath || "").toLowerCase();
   const dot = name.lastIndexOf(".");
   const ext = dot >= 0 ? name.slice(dot + 1) : "";
@@ -110,7 +117,15 @@ function isConvertibleAttachment(attItem) {
     ...IMAGE_EXTENSIONS,
   ];
 
-  if (convertibleTypes.includes(contentType) || convertibleExts.includes(ext)) {
+  if (convertibleTypes.includes(contentType)) {
+    return true;
+  }
+  if (IMAGE_EXTENSIONS.includes(ext)) {
+    // An explicit non-image MIME type wins over an image-looking extension.
+    if (isImageContent(contentType, filename)) {
+      return true;
+    }
+  } else if (convertibleExts.includes(ext)) {
     return true;
   }
 

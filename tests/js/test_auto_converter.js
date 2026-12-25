@@ -113,6 +113,8 @@ async function runTests() {
       { contentType: "image/png", filename: "photo.png" },
       { contentType: "image/jpeg", filename: "scan.jpg" },
       { contentType: "", filename: "diagram.svg" },
+      { contentType: "IMAGE/PNG", filename: "upper.png" },
+      { contentType: "application/octet-stream", filename: "generic.png" },
     ];
 
     for (const f of images) {
@@ -125,6 +127,26 @@ async function runTests() {
         AutoConverter.isConvertibleAttachment(item),
         true,
         `Expected ${f.filename} (${f.contentType}) to be convertible`
+      );
+    }
+  });
+
+  test("isConvertibleAttachment: an explicit non-image MIME wins over an image extension", () => {
+    const rejected = [
+      { contentType: "application/zip", filename: "archive.png" },
+      { contentType: "image/jpg", filename: "photo.jpg" },
+    ];
+
+    for (const f of rejected) {
+      const item = {
+        isAttachment: () => true,
+        attachmentContentType: f.contentType,
+        getFilename: () => f.filename,
+      };
+      assert.strictEqual(
+        AutoConverter.isConvertibleAttachment(item),
+        false,
+        `Expected ${f.filename} (${f.contentType}) to be rejected`
       );
     }
   });

@@ -1435,6 +1435,33 @@ async function runTests() {
     });
   });
 
+  test("getAttachmentKeysFromSelected: explicit non-image MIME wins over an image extension", () => {
+    const zipNamedPng = {
+      id: 125,
+      key: "ZIPPNG1",
+      isAttachment: () => true,
+      getFilePath: () => "/s/archive.png",
+      getFilename: () => "archive.png",
+      attachmentContentType: "application/zip",
+    };
+    const genericPng = {
+      id: 126,
+      key: "GENERICPNG1",
+      isAttachment: () => true,
+      getFilePath: () => "/s/plot.png",
+      getFilename: () => "plot.png",
+      attachmentContentType: "application/octet-stream",
+    };
+    const parent = makeRegularItem("PARENT_IMG_MIME", [zipNamedPng, genericPng]);
+
+    withZoteroItems({ 125: zipNamedPng, 126: genericPng }, () => {
+      assert.deepStrictEqual(
+        BatchConverter.getAttachmentKeysFromSelected([parent]),
+        ["GENERICPNG1"]
+      );
+    });
+  });
+
   test("getAttachmentKeysFromSelected: keeps convertible attachments with unresolved metadata", () => {
     const unresolved = { id: 28, key: "NEW1", isAttachment: () => true, getFilePath: () => "/s/f.pdf" };
 
