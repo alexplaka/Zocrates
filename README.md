@@ -151,6 +151,20 @@ For researchers who want external coding assistants and desktop agents to access
 
 ## Key Capabilities & Highlights
 
+### Supported Attachment Formats
+Every mode builds on the same local conversion pipeline, so the same attachment types are converted whether you chat inside Zotero, explore the Markdown bundles on disk, or query the library over MCP:
+
+| Attachment | Formats | Conversion Engine |
+| :--- | :--- | :--- |
+| Papers & reports | `.pdf` | MarkItDown (default), Docling (Local), or Datalab (Cloud) for scanned and formula-heavy PDFs |
+| Web snapshots | `.html` / `.htm` | MarkItDown or Docling (Local) |
+| Markdown & plain text | `.md` / `.markdown` / `.txt` | DirectRead (instant UTF-8 passthrough), MarkItDown, or Docling (Local) |
+| Standalone images | `.png` / `.jpg` / `.jpeg` / `.gif` / `.webp` / `.bmp` / `.tif` / `.tiff` / `.svg` | VLM Image — requires VLM captioning enabled with a vision-capable model |
+| Zotero notes | Native rich-text notes | Note bundle materialization (extractive summary) |
+| Abstract-only items | Items without an attachment | Metadata bundle materialization from title, authors, and abstract |
+
+Linked URLs, audio/video, archives, and images embedded inside notes are left untouched.
+
 ### Autonomous ReAct Search & Grounded Synthesis
 Unlike generic search plugins, Zocrates uses a specialized multi-agent retrieval pipeline:
 * **Tool Budget & Safety Circuit Breakers**: Bounded 10-call tool budget with soft warnings on call 9 and a tool-level 7,500 cumulative word ceiling.
