@@ -81,8 +81,14 @@ function resolveItemTitle(attItem) {
   return attItem.key || "Document";
 }
 
+// Zotero stores images pasted into notes (and annotation-note area snapshots) as
+// embedded-image attachments (LINK_MODE_EMBEDDED_IMAGE). They belong to the note,
+// not to the library, so they are never standalone convertible documents.
+const LINK_MODE_EMBEDDED_IMAGE = 4;
+
 function isConvertibleAttachment(attItem) {
   if (!attItem || !attItem.isAttachment()) return false;
+  if (attItem.attachmentLinkMode === LINK_MODE_EMBEDDED_IMAGE) return false;
   let contentType = (attItem.attachmentContentType || "").toLowerCase();
   let filename = (attItem.getFilename ? attItem.getFilename() : "") || "";
   let ext = filename ? filename.split(".").pop().toLowerCase() : "";

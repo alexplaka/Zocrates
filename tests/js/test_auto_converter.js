@@ -131,6 +131,24 @@ async function runTests() {
     }
   });
 
+  test("isConvertibleAttachment: rejects note-embedded images (link mode 4)", () => {
+    const embedded = {
+      isAttachment: () => true,
+      attachmentLinkMode: 4,
+      attachmentContentType: "image/png",
+      getFilename: () => "image.png",
+    };
+    const imported = {
+      isAttachment: () => true,
+      attachmentLinkMode: 0,
+      attachmentContentType: "image/png",
+      getFilename: () => "image.png",
+    };
+
+    assert.strictEqual(AutoConverter.isConvertibleAttachment(embedded), false);
+    assert.strictEqual(AutoConverter.isConvertibleAttachment(imported), true);
+  });
+
   test("isConvertibleAttachment: an explicit non-image MIME wins over an image extension", () => {
     const rejected = [
       { contentType: "application/zip", filename: "archive.png" },
