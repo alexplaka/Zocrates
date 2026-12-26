@@ -151,6 +151,20 @@ For researchers who want external coding assistants and desktop agents to access
 
 ## Key Capabilities & Highlights
 
+### Supported Attachment Formats
+Every mode builds on the same local conversion pipeline, so the same attachment types are converted whether you chat inside Zotero, explore the Markdown bundles on disk, or query the library over MCP:
+
+| Attachment | Formats | Conversion Engine |
+| :--- | :--- | :--- |
+| Papers & reports | `.pdf` | MarkItDown (default), Docling (Local), or Datalab (Cloud) for scanned and formula-heavy PDFs |
+| Web snapshots | `.html` / `.htm` | MarkItDown or Docling (Local) |
+| Markdown & plain text | `.md` / `.markdown` / `.txt` | DirectRead (instant UTF-8 passthrough), MarkItDown, or Docling (Local) |
+| Standalone images | `.png` / `.jpg` / `.jpeg` / `.gif` / `.webp` / `.bmp` / `.tif` / `.tiff` / `.svg` | VLM Image — requires VLM captioning enabled with a vision-capable model |
+| Zotero notes | Native rich-text notes | Note bundle materialization (extractive summary) |
+| Abstract-only items | Items without an attachment | Metadata bundle materialization from title, authors, and abstract |
+
+Linked URLs, audio/video, archives, and images embedded inside notes are left untouched.
+
 ### Autonomous ReAct Search & Grounded Synthesis
 Unlike generic search plugins, Zocrates uses a specialized multi-agent retrieval pipeline:
 * **Tool Budget & Safety Circuit Breakers**: Bounded 10-call tool budget with soft warnings on call 9 and a tool-level 7,500 cumulative word ceiling.
@@ -202,6 +216,7 @@ Zocrates treats academic attribution and epistemic honesty as an absolute priori
 * **Dense Visual Descriptions**: Automatically extracts charts, plots, and diagrams from converted papers and enriches uncaptioned figures using Vision-Language Models.
 * **Dual Indexing**: Descriptions are injected into `<figure data-type="image">` blocks as `<synthetic_caption>` sections and indexed in both ChromaDB dense vectors and SQLite FTS5 full-text search.
 * **Zero Redundant Calls**: Captions are cached in `image_captions.json` to prevent unnecessary inference calls.
+* **Standalone Image Attachments**: Adding a PNG, JPEG, GIF, WebP, BMP, TIFF, or SVG attachment to Zotero ingests it through the same pipeline: the image is described by the Vision-Language Model into a `<figure>` block, packaged as its own OKF bundle (source image copied into `images/`), indexed as frontmatter + figure chunks, and connected in the paper relations graph like any other attachment. Images also work as chat context chips, where the extracted description is inlined for the agent. Requires VLM captioning to be enabled with a vision-capable model; a disabled captioner, a blank/decorative image, or a provider error is reported as a named conversion failure in the item pane.
 
 ### Paper Relations Graph Visualizer
 * **Strictly Local & Deterministic**: Generated 100% locally on your machine using deterministic algorithms (statistical keyphrase extraction and reciprocal rank fusion hybrid scoring) requiring **zero LLM calls and zero cloud requests**.
@@ -365,7 +380,7 @@ Integration tests (`tests/integration`) exercise complete multi-agent workflows 
 ### Subsystem Verification Highlights
 * **Agent & Tool Tests**: Tool budgets, circuit breakers, coordinator state deltas, and ReAct isolation scopes.
 * **RAG & Chunking**: Substantive chunk filtering, cross-encoder rerankers, hybrid Jina embeddings, and SQLite FTS5 BM25 search.
-* **Document Converters**: MarkItDown, Docling, and Datalab layout parsing, OKF bundle layout invariants, and ToC generation.
+* **Document Converters**: MarkItDown, Docling, and Datalab layout parsing, VLM image description, OKF bundle layout invariants, and ToC generation.
 * **Security & Auth**: 256-bit loopback token authentication, strict CORS isolation, Gecko `SystemPrincipal` XSS sanitization, and path traversal containment.
 * **MCP Server Bridge**: Wire hygiene over `stdio`, resource templates, literature review prompts, and concurrency locks.
 

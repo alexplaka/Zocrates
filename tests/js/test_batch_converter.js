@@ -354,6 +354,82 @@ async function runTests() {
     );
   });
 
+  await testAsync("renderDatalabModeModal: already-converted images are excluded from the To Convert count", async () => {
+    await withStubs(
+      () => estimateOk(datalabEstimate({
+        target_documents: 2,
+        eligible_documents: 1,
+        already_converted_count: 1,
+        total_pages: 0,
+        non_pdf_target_count: 1,
+        image_target_count: 1,
+        image_already_converted_count: 1,
+      })),
+      async () => {
+        const run = BatchConverter.startBatchConvert(["IMG1", "TXT1"], "datalab", {
+          skipConfirm: false,
+          window: { document: env.document },
+        });
+        await flushAsync();
+
+        const text = modalText();
+        assert.ok(
+          text.includes("• To Convert: 1 non-PDF document(s) (via local fallback, $0.00 USD)"),
+          `The already-converted image must not be counted as an image to convert. Got: ${text}`
+        );
+        assert.strictEqual(
+          text.includes("image attachment(s) are described"),
+          false,
+          "No image-to-convert note should render when the only image is already converted"
+        );
+
+        clickNode(modalNode("zocrates-datalab-cancel-btn"));
+        await run;
+      }
+    );
+  });
+
+  await testAsync("renderDatalabModeModal: image-only selection hides the Datalab mode dropdown and explains VLM routing", async () => {
+    await withStubs(
+      () => estimateOk(datalabEstimate({
+        target_documents: 1,
+        eligible_documents: 0,
+        already_converted_count: 1,
+        total_pages: 0,
+        non_pdf_target_count: 0,
+        image_target_count: 1,
+        image_already_converted_count: 1,
+      })),
+      async () => {
+        const run = BatchConverter.startBatchConvert(["IMG1"], "datalab", {
+          skipConfirm: false,
+          window: { document: env.document },
+        });
+        await flushAsync();
+
+        const select = modalNode("zocrates-datalab-mode-select");
+        const selectBox = select ? select.parentNode : null;
+        assert.ok(
+          !select || !selectBox || selectBox.style.display === "none",
+          "The Datalab processing mode dropdown must be hidden for image-only selections"
+        );
+        const text = modalText();
+        assert.ok(
+          text.includes("already described with VLM (Image)"),
+          `Image-only already-converted selection should explain VLM routing. Got: ${text}`
+        );
+        assert.strictEqual(
+          text.includes("pick a different mode to re-convert"),
+          false,
+          "The Datalab mode advice is unactionable for images and must not render"
+        );
+
+        clickNode(modalNode("zocrates-datalab-cancel-btn"));
+        await run;
+      }
+    );
+  });
+
   await testAsync("renderDatalabModeModal: uses a distinct overlay id and coexists with the conversion status modal", async () => {
     const body = createMockElement("body");
     const doc = {
@@ -1189,6 +1265,69 @@ async function runTests() {
     });
   });
 
+  await testAsync("_handleBatchSSEEvent: uses per-target converter_id for mixed image batches", async () => {
+    await withBatchProgressSpy(async (updates) => {
+      BatchConverter._handleBatchSSEEvent(
+        "progress",
+        {
+          status: "converting",
+          current_key: "IMG1",
+          current_index: 1,
+          total: 2,
+          converter_id: "vlm_image",
+        },
+        "MarkItDown (Local)",
+        "markitdown",
+        null
+      );
+      BatchConverter._handleBatchSSEEvent(
+        "progress",
+        { status: "converting", current_key: "PDF1", current_index: 2, total: 2 },
+        "MarkItDown (Local)",
+        "markitdown",
+        null
+      );
+
+      assert.strictEqual(updates[0].converterId, "vlm_image");
+      assert.strictEqual(updates[0].converterLabel, "VLM (Image)");
+      assert.strictEqual(updates[1].converterId, "markitdown");
+      assert.strictEqual(updates[1].converterLabel, "MarkItDown (Local)");
+    });
+  });
+
+  await testAsync("renderDatalabModeModal: labels image targets with VLM (Image) instead of local fallback", async () => {
+    await withStubs(
+      () => estimateOk(datalabEstimate({
+        target_documents: 1,
+        eligible_documents: 1,
+        total_pages: 0,
+        image_target_count: 1,
+        image_converter_id: "vlm_image",
+      })),
+      async () => {
+        const run = BatchConverter.startBatchConvert(["IMG1"], "datalab", {
+          skipConfirm: false,
+          window: { document: env.document },
+        });
+        await flushAsync();
+
+        const text = modalText();
+        assert.ok(
+          text.includes("via VLM (Image); Datalab charges do not apply"),
+          `Image-only estimate should name VLM (Image). Got: ${text}`
+        );
+        assert.strictEqual(
+          text.includes("non-PDF document(s) (via local fallback"),
+          false,
+          "Image-only estimate must not claim local fallback"
+        );
+
+        clickNode(modalNode("zocrates-datalab-cancel-btn"));
+        await run;
+      }
+    );
+  });
+
   // --- getAttachmentKeysFromSelected: selection -> attachment-key expansion ---
   const makeAttachmentItem = (key, opts = {}) => ({
     key,
@@ -1292,6 +1431,33 @@ async function runTests() {
       assert.deepStrictEqual(
         BatchConverter.getAttachmentKeysFromSelected([parent]),
         ["PAPER1"]
+      );
+    });
+  });
+
+  test("getAttachmentKeysFromSelected: explicit non-image MIME wins over an image extension", () => {
+    const zipNamedPng = {
+      id: 125,
+      key: "ZIPPNG1",
+      isAttachment: () => true,
+      getFilePath: () => "/s/archive.png",
+      getFilename: () => "archive.png",
+      attachmentContentType: "application/zip",
+    };
+    const genericPng = {
+      id: 126,
+      key: "GENERICPNG1",
+      isAttachment: () => true,
+      getFilePath: () => "/s/plot.png",
+      getFilename: () => "plot.png",
+      attachmentContentType: "application/octet-stream",
+    };
+    const parent = makeRegularItem("PARENT_IMG_MIME", [zipNamedPng, genericPng]);
+
+    withZoteroItems({ 125: zipNamedPng, 126: genericPng }, () => {
+      assert.deepStrictEqual(
+        BatchConverter.getAttachmentKeysFromSelected([parent]),
+        ["GENERICPNG1"]
       );
     });
   });

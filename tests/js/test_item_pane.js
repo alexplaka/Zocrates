@@ -192,6 +192,172 @@ async function runTests() {
     assert.ok(!text.includes("markitdown (v1.0) ·"), "No mode separator should be appended");
   });
 
+  await testAsync("onRender: image attachment offers only the VLM image converter", async () => {
+    const body = createMockElement("div");
+    body.ownerDocument = env.document;
+    const mockItem = {
+      key: "ATT_IMG_PANE",
+      isAttachment: () => true,
+      isRegularItem: () => false,
+    };
+    const statusPayload = {
+      attachments: [
+        {
+          item_key: "ATT_IMG_PANE",
+          filename: "diagram.png",
+          content_type: "image/png",
+          is_cached: false,
+          is_indexed: false,
+          metadata: null,
+        },
+      ],
+    };
+    const convertersPayload = {
+      converters: [
+        { id: "markitdown", name: "markitdown", version: "1.0.0" },
+        { id: "docling_local", name: "docling_local", version: "1.0.0" },
+        { id: "vlm_image", name: "vlm_image", version: "1.0.0" },
+      ],
+    };
+
+    const originalFetch = global.fetch;
+    global.fetch = async (url) => {
+      if (String(url).includes("/items/")) {
+        return { ok: true, json: async () => statusPayload };
+      }
+      return { ok: true, json: async () => convertersPayload };
+    };
+
+    try {
+      await ZocratesItemPane.onRender({ body, item: mockItem });
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const select = body.querySelector(".zocrates-converter-select");
+    assert.ok(select, "Converter select should render for an image attachment");
+    assert.deepStrictEqual(
+      select.children.map((opt) => opt.value),
+      ["vlm_image"],
+      "Image attachments must offer only the VLM image engine"
+    );
+  });
+
+  await testAsync("onRender: explicit non-image MIME wins over an image-looking filename", async () => {
+    const body = createMockElement("div");
+    body.ownerDocument = env.document;
+    const mockItem = {
+      key: "ATT_ZIP_NAMED_PNG",
+      isAttachment: () => true,
+      isRegularItem: () => false,
+    };
+    const statusPayload = {
+      attachments: [
+        {
+          item_key: "ATT_ZIP_NAMED_PNG",
+          filename: "archive.png",
+          content_type: "application/zip",
+          is_cached: false,
+          is_indexed: false,
+          metadata: null,
+        },
+      ],
+    };
+    const convertersPayload = {
+      converters: [
+        { id: "markitdown", name: "markitdown", version: "1.0.0" },
+        { id: "docling_local", name: "docling_local", version: "1.0.0" },
+        { id: "vlm_image", name: "vlm_image", version: "1.0.0" },
+      ],
+    };
+
+    const originalFetch = global.fetch;
+    global.fetch = async (url) => {
+      if (String(url).includes("/items/")) {
+        return { ok: true, json: async () => statusPayload };
+      }
+      return { ok: true, json: async () => convertersPayload };
+    };
+
+    try {
+      await ZocratesItemPane.onRender({ body, item: mockItem });
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const select = body.querySelector(".zocrates-converter-select");
+    assert.ok(select, "Converter select should render for the attachment");
+    const optionIds = select.children.map((opt) => opt.value);
+    assert.strictEqual(
+      optionIds.includes("vlm_image"),
+      false,
+      "A non-image MIME type must not be offered the VLM image engine"
+    );
+    assert.ok(optionIds.includes("markitdown"), "Document engines should remain listed");
+  });
+
+  await testAsync("onRender: already-converted image stays re-convertible with the VLM engine", async () => {
+    const body = createMockElement("div");
+    body.ownerDocument = env.document;
+    const mockItem = {
+      key: "ATT_IMG_CONVERTED",
+      isAttachment: () => true,
+      isRegularItem: () => false,
+    };
+    const statusPayload = {
+      attachments: [
+        {
+          item_key: "ATT_IMG_CONVERTED",
+          filename: "diagram.png",
+          content_type: "image/png",
+          is_cached: true,
+          is_indexed: true,
+          metadata: {
+            converter_id: "vlm_image",
+            converter_version: "1.0.0",
+            content_type: "image/png",
+            converted_at: "2026-03-30T14:20:00Z",
+            source_hash: "abcdef1234567890abcdef",
+            char_count: 640,
+            markdown_path: "/meta/ATT_IMG_CONVERTED/document.md",
+          },
+        },
+      ],
+    };
+    const convertersPayload = {
+      converters: [
+        { id: "markitdown", name: "markitdown", version: "1.0.0" },
+        { id: "vlm_image", name: "vlm_image", version: "1.0.0" },
+      ],
+    };
+
+    const originalFetch = global.fetch;
+    global.fetch = async (url) => {
+      if (String(url).includes("/items/")) {
+        return { ok: true, json: async () => statusPayload };
+      }
+      return { ok: true, json: async () => convertersPayload };
+    };
+
+    try {
+      await ZocratesItemPane.onRender({ body, item: mockItem });
+    } finally {
+      global.fetch = originalFetch;
+    }
+
+    const select = body.querySelector(".zocrates-converter-select");
+    assert.ok(select, "Converter select should render for a converted image");
+    assert.strictEqual(
+      select.disabled,
+      false,
+      "The lone VLM engine option must stay re-convertible for images"
+    );
+    assert.strictEqual(select.children.length, 1, "Only the VLM engine option should render");
+    assert.strictEqual(select.children[0].value, "vlm_image", "VLM engine option should be present");
+    assert.strictEqual(select.children[0].selected, true, "VLM engine option should be selected");
+    assert.ok(!select.children[0].disabled, "VLM engine option must not be disabled for images");
+  });
+
   // 4. Note target descriptors and note item-pane parity
   const makeNoteItem = (key = "NOTE_1") => ({
     key,

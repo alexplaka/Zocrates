@@ -24,6 +24,56 @@ from typing import Any, Iterator
 
 logger = logging.getLogger(__name__)
 
+# Attachment MIME types Zocrates knows how to ingest (converted into OKF bundles).
+CONVERTIBLE_CONTENT_TYPES: tuple[str, ...] = (
+    "application/pdf",
+    "text/html",
+    "text/markdown",
+    "text/plain",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/svg+xml",
+)
+
+def _is_eligible_attachment(
+    content_type: str,
+    resolved_path: Path | None,
+    content_types: tuple[str, ...],
+) -> bool:
+    """Return True when an attachment MIME or resolved image suffix is allowed.
+
+    Zotero sometimes stores an empty or generic ``contentType`` for image
+    attachments; the shared image suffix table decides eligibility in that case
+    so DB sync matches converter dispatch. An explicit MIME type always wins.
+
+    Args:
+        content_type: MIME type recorded in ``itemAttachments.contentType``.
+        resolved_path: Resolved attachment path on disk, or None.
+        content_types: Allowed MIME types for the caller.
+
+    Returns:
+        True when the MIME is allowed directly, or when the MIME is missing or
+        generic and the resolved image suffix maps to an allowed MIME.
+    """
+    normalized = (content_type or "").strip().lower()
+    if normalized in content_types:
+        return True
+    if resolved_path is None:
+        return False
+    from zocrates.rag.document_converters import (
+        GENERIC_ATTACHMENT_CONTENT_TYPES,
+        IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES,
+    )
+
+    if normalized and normalized not in GENERIC_ATTACHMENT_CONTENT_TYPES:
+        return False
+    mapped_type = IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.get(resolved_path.suffix.lower())
+    return mapped_type is not None and mapped_type in content_types
+
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
@@ -892,7 +942,7 @@ class ZoteroDB:
     def get_attachments(
         self,
         parent_item_id: int,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return file attachments for a given parent item.
 
@@ -934,9 +984,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             raw_title = (row["attachmentTitle"] or "").strip()
             filename = (resolved.name if resolved and resolved.name else "")
             if raw_title and filename and raw_title.lower() != filename.lower():
@@ -962,7 +1012,7 @@ class ZoteroDB:
 
     def get_all_attachments(
         self,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return all file attachments with a parent item across the library.
 
@@ -991,9 +1041,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             attachments.append(
                 ZoteroAttachment(
                     item_id=row["itemID"],
@@ -1008,7 +1058,7 @@ class ZoteroDB:
 
     def get_standalone_attachments(
         self,
-        content_types: tuple[str, ...] = ("application/pdf", "text/html", "text/markdown", "text/plain"),
+        content_types: tuple[str, ...] = CONVERTIBLE_CONTENT_TYPES,
     ) -> list[ZoteroAttachment]:
         """Return standalone file attachments (attachments without a parent item).
 
@@ -1037,9 +1087,9 @@ class ZoteroDB:
 
         attachments: list[ZoteroAttachment] = []
         for row in rows:
-            if row["contentType"] not in content_types:
-                continue
             resolved = self._resolve_attachment_path(row["key"], row["path"])
+            if not _is_eligible_attachment(row["contentType"], resolved, content_types):
+                continue
             attachments.append(
                 ZoteroAttachment(
                     item_id=row["itemID"],

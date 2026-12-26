@@ -5,6 +5,9 @@ import re
 import urllib.parse
 from typing import Any
 
+# Character ceiling for inlined attachment descriptions (image bundles).
+INLINE_DESCRIPTION_MAX_CHARS = 1200
+
 
 def format_active_items(
     active_items: list[dict[str, Any]] | None,
@@ -89,6 +92,12 @@ def format_active_items(
             else:
                 lines.append(f'- Title: "{title}"{year_str}')
 
+        # Inlined description (e.g. an image attachment's VLM figure summary).
+        inline_text = item.get("inline_text")
+        if inline_text:
+            for inline_line in inline_text.splitlines():
+                lines.append(f"  > {inline_line}")
+
     return "\n".join(lines)
 
 
@@ -171,7 +180,64 @@ def resolve_active_item_entry(
         entry["year"] = item_obj.year
     if children:
         entry["children"] = children
+    inline_text = resolve_image_attachment_inline(syncer, key)
+    if inline_text:
+        entry["inline_text"] = inline_text
     return entry
+
+
+def _extract_figure_description(markdown: str) -> str | None:
+    """Return the VLM figure description embedded in an image bundle document.
+
+    Args:
+        markdown: Full bundle document (frontmatter + figure block).
+
+    Returns:
+        Single-line description capped at ``INLINE_DESCRIPTION_MAX_CHARS``, or
+        None when the document carries no ``<synthetic_caption>`` block.
+    """
+    match = re.search(
+        r"<synthetic_caption\b[^>]*>([\s\S]*?)</synthetic_caption>",
+        markdown,
+        re.IGNORECASE,
+    )
+    if not match:
+        return None
+    text = re.sub(r"\s+", " ", match.group(1)).strip()
+    if not text:
+        return None
+    if len(text) > INLINE_DESCRIPTION_MAX_CHARS:
+        text = text[: INLINE_DESCRIPTION_MAX_CHARS - 1].rstrip() + "\u2026"
+    return text
+
+
+def resolve_image_attachment_inline(syncer: Any, key: str) -> str | None:
+    """Resolve the inlined figure description for an image attachment bundle.
+
+    Args:
+        syncer: Active ``LibrarySyncer`` (needs ``.processor`` access).
+        key: Zotero item key of the selected attachment.
+
+    Returns:
+        The VLM figure description, or None when ``key`` is not a bundle
+        produced by the VLM image converter.
+    """
+    from zocrates.rag.document_converters import IMAGE_CONVERTER_ID
+
+    try:
+        meta = syncer.processor.get_metadata(key)
+    except Exception:
+        return None
+    if not meta or meta.get("converter_id") != IMAGE_CONVERTER_ID:
+        return None
+    try:
+        doc_path = syncer.processor._cache_dir / key / "document.md"
+        if not doc_path.exists():
+            return None
+        markdown = doc_path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return None
+    return _extract_figure_description(markdown)
 
 
 def _clean_author_name(name: str) -> str:

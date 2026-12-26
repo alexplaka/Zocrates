@@ -929,8 +929,27 @@ var ZocratesItemPane = {
       controlsBox.style.cssText = "margin-top: 10px; border-top: 1px solid var(--zotero-border-color, #e5e7eb); padding-top: 10px;";
 
       let isPdf = (att.content_type === "application/pdf") || (att.filename && att.filename.toLowerCase().endsWith(".pdf"));
+      // Mirrors the backend's is_image_attachment(): an explicit non-generic MIME
+      // type wins; the extension is only a fallback when no usable MIME was recorded.
+      let imageCt = String(att.content_type || "").trim().toLowerCase();
+      let imageExtMatch = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(att.filename || "");
+      const IMAGE_MIME_TYPES = [
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/tiff",
+        "image/svg+xml",
+      ];
+      let isImage = imageCt && imageCt !== "application/octet-stream"
+        ? IMAGE_MIME_TYPES.includes(imageCt)
+        : imageExtMatch;
       let filteredConverters = availableConverters.filter(conv => {
         if (conv.id === "direct_read") return false;
+        // Images are owned exclusively by the VLM image converter.
+        if (isImage) return conv.id === "vlm_image";
+        if (conv.id === "vlm_image") return false;
         if (!isPdf && conv.id === "datalab") return false;
         return true;
       });
@@ -947,12 +966,16 @@ var ZocratesItemPane = {
 
         let currentConverterId = meta ? meta.converter_id : null;
         let firstSelectableSet = false;
+        // A lone engine option (every image attachment) stays re-convertible with
+        // itself so the pane can force-refresh it (e.g. after changing the VLM).
+        let allowSelfReconvert = filteredConverters.length === 1;
 
         const displayNameMap = {
           "markitdown": "MarkItDown (Local)",
           "docling_local": "Docling (Local)",
           "docling": "Docling (Local)",
           "datalab": "Datalab (Cloud)",
+          "vlm_image": "VLM (Image)",
         };
 
         filteredConverters.forEach(conv => {
@@ -969,7 +992,7 @@ var ZocratesItemPane = {
             opt.disabled = true;
           } else {
             opt.textContent = `${nameStr} (v${conv.version})${conv.is_active ? ' [Active Global]' : ''}${isCurrent ? ' [Current]' : ''}${failTag}`;
-            if (isCurrent) {
+            if (isCurrent && !allowSelfReconvert) {
               opt.disabled = true;
             } else if (!firstSelectableSet) {
               opt.selected = true;
@@ -1045,7 +1068,12 @@ var ZocratesItemPane = {
             }
 
             let resData = await res.json().catch(() => ({}));
-            let successMsg = `✅ Converted: ${docTitle} with ${engineName}`;
+            let reportedConverterId =
+              (typeof resData.converter_id === "string" && resData.converter_id)
+                ? resData.converter_id
+                : select.value;
+            let reportedEngineName = displayNameMap[reportedConverterId] || reportedConverterId;
+            let successMsg = `✅ Converted: ${docTitle} with ${reportedEngineName}`;
 
             try {
               if (zoteroGlobal && zoteroGlobal.Zocrates && zoteroGlobal.Zocrates.Notifier) {
@@ -1060,8 +1088,8 @@ var ZocratesItemPane = {
                 id: jobId,
                 isSingleItem: true,
                 status: "completed",
-                converterLabel: engineName,
-                converterId: select.value,
+                converterLabel: reportedEngineName,
+                converterId: reportedConverterId,
                 currentTitle: docTitle,
                 currentIndex: 1,
                 total: 1,

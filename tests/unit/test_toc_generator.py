@@ -11,7 +11,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from zocrates.rag.document_processor import DocumentProcessor, _open_meta_db
-from zocrates.rag.summary_generator import extract_lead_text, generate_summary
+from zocrates.rag.summary_generator import (
+    extract_caption_summary,
+    extract_lead_text,
+    generate_summary,
+)
 from zocrates.rag.toc_generator import generate_toc, save_toc_files
 
 
@@ -76,6 +80,57 @@ print("Hello World")
 """
     extracted = extract_lead_text(sample_doc)
     assert extracted == "No abstract or summary available."
+
+
+def test_extract_caption_summary_uses_vlm_caption_text():
+    caption = (
+        "The install button is used to trigger rendering, and the panel lists all selected items "
+        "along with the action label and cancel button in the right pane of the interface. "
+        "Extraneous paragraph that should not be included because the caption ends with two sentences. "
+        "Another sentence follows here to keep the truncation boundary exercise realistic."
+    )
+    sample_doc = (
+        '---\ntype: document\ntitle: Screenshot\n---\n'
+        '<figure data-type="image" data-id="f1">\n'
+        "![screenshot](images/screenshot.png)\n"
+        '<synthetic_caption data-source="vlm_standalone">\n'
+        f"{caption}\n"
+        "</synthetic_caption>\n"
+        "</figure>"
+    )
+
+    summary = extract_caption_summary(sample_doc)
+
+    assert "install button" in summary
+    assert "<synthetic_caption" not in summary
+    assert "![screenshot]" not in summary
+
+
+def test_extract_caption_summary_empty_document():
+    assert extract_caption_summary("---\ntitle: X\n---\n") == "No abstract or summary available."
+
+
+def test_generate_summary_extractive_only_skips_llm_call():
+    caption = (
+        "A scatter plot compares two model families across parameter counts, showing the second "
+        "family reaching higher accuracy at every budget tested in the benchmark sweep."
+    )
+    sample_doc = (
+        '<figure data-type="image" data-id="f1">\n'
+        "![plot](images/plot.png)\n"
+        '<synthetic_caption data-source="vlm_standalone">\n'
+        f"{caption}\n"
+        "</synthetic_caption>\n"
+        "</figure>"
+    )
+
+    with patch("zocrates.rag.summary_generator.litellm.completion") as mock_comp:
+        with patch("zocrates.rag.summary_generator.get_secure_api_key", return_value="sk-or-testkey"):
+            summary, source = generate_summary(sample_doc, title="Plot", extractive_only=True)
+
+    assert source == "extractive"
+    assert "scatter plot" in summary
+    mock_comp.assert_not_called()
 
 
 def test_generate_summary_openrouter_success():

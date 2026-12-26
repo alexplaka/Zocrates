@@ -456,6 +456,50 @@ class VLMCaptioner:
 
         return None, ""
 
+    def caption_image_detailed(
+        self,
+        image_path: Path,
+        api_key: str | None = None,
+        disable_reasoning: bool = True,
+    ) -> tuple[str | None, str, str, str | None]:
+        """Generate a structured academic caption plus a failure reason.
+
+        The captions helpers return an empty model name when every attempt
+        errored, and the surviving model name when the model itself answered
+        with the ``[DECORATIVE]`` guardrail. That distinguishes a model verdict
+        from an infrastructure failure.
+
+        Args:
+            image_path: Path to the image file.
+            api_key: Optional OpenRouter API key override.
+            disable_reasoning: Suppress thinking tokens for remote models.
+
+        Returns:
+            Tuple of (caption_text_or_None, model_used, caption_source_flag,
+            failure_reason) where ``failure_reason`` is ``None`` on success,
+            ``"decorative"`` when the model judged the image decorative/blank/
+            unreadable, or ``"failed"`` when no model produced a response.
+        """
+        source = "vlm_local" if self.provider == "ollama" else "vlm_remote"
+        try:
+            if self.provider == "ollama":
+                caption, model = self._caption_with_ollama(image_path)
+            else:
+                caption, model = self._caption_with_openrouter(
+                    image_path, api_key=api_key, disable_reasoning=disable_reasoning
+                )
+        except Exception as exc:
+            logger.warning(
+                "VLM caption dispatch failed for %s: %s", image_path.name, exc
+            )
+            caption, model = None, ""
+
+        if caption:
+            return caption, model, source, None
+        if model:
+            return None, model, source, "decorative"
+        return None, "", source, "failed"
+
     def caption_image(
         self,
         image_path: Path,
@@ -467,15 +511,9 @@ class VLMCaptioner:
         Returns:
             Tuple of (caption_text_or_None, model_used, caption_source_flag).
         """
-        if self.provider == "ollama":
-            caption, model = self._caption_with_ollama(image_path)
-            source = "vlm_local"
-        else:
-            caption, model = self._caption_with_openrouter(
-                image_path, api_key=api_key, disable_reasoning=disable_reasoning
-            )
-            source = "vlm_remote"
-
+        caption, model, source, _failure_reason = self.caption_image_detailed(
+            image_path, api_key=api_key, disable_reasoning=disable_reasoning
+        )
         return caption, model, source
 
     def enrich_bundle_images(

@@ -7,6 +7,7 @@ Supports pluggable converter implementations adhering to `BaseDocumentConverter`
 """
 
 import base64
+import html
 import importlib.metadata
 import json
 import logging
@@ -1980,6 +1981,182 @@ class DatalabConverter(BaseDocumentConverter):
         else:
             markdown = _format_datalab_markdown(result.markdown or "")
         return markdown
+
+
+# Shared mapping of image file suffix to MIME type. Derived from the same
+# single source of truth for DB eligibility, asset serving, and bundle catalogs.
+IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".svg": "image/svg+xml",
+}
+
+IMAGE_ATTACHMENT_SUFFIXES = frozenset(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES)
+
+# Image MIME types Zocrates can ingest (mirrors the suffix map values).
+SUPPORTED_IMAGE_CONTENT_TYPES = frozenset(IMAGE_ATTACHMENT_SUFFIX_MEDIA_TYPES.values())
+
+# MIME values Zotero records when it has no more specific type for an attachment.
+GENERIC_ATTACHMENT_CONTENT_TYPES = frozenset({"", "application/octet-stream"})
+
+# Converter ID that always owns image attachments.
+IMAGE_CONVERTER_ID = "vlm_image"
+
+
+def is_image_attachment(
+    content_type: str | None, source_path: Path | None
+) -> bool:
+    """Return True when an attachment is an image owned by the VLM converter.
+
+    An explicit, non-generic MIME type always wins; the file extension is only
+    consulted when Zotero recorded no usable MIME type.
+
+    Args:
+        content_type: MIME type of the attachment, if known.
+        source_path: Path to the attachment on disk, if known.
+
+    Returns:
+        True for supported image MIME types, or for image file extensions when
+        the recorded MIME type is missing or generic.
+    """
+    if source_path is None:
+        return False
+    normalized = (content_type or "").strip().lower()
+    if normalized:
+        if normalized in GENERIC_ATTACHMENT_CONTENT_TYPES:
+            return source_path.suffix.lower() in IMAGE_ATTACHMENT_SUFFIXES
+        return normalized in SUPPORTED_IMAGE_CONTENT_TYPES
+    return source_path.suffix.lower() in IMAGE_ATTACHMENT_SUFFIXES
+
+
+class ImageVlmConverter(BaseDocumentConverter):
+    """Image attachment converter backed by the VLM captioner.
+
+    Describes a standalone image attachment (figure, screenshot, photo) with the
+    configured Vision-Language Model and returns a single ``<figure>`` Markdown
+    block carrying the description as a ``<synthetic_caption>``. Downstream
+    bundle writing, chunking (frontmatter + figure chunks), embedding, and graph
+    edge evaluation are identical to every other attachment type.
+    """
+
+    def __init__(self, zotero_data_dir: Path | None = None) -> None:
+        """Initialize the converter.
+
+        Args:
+            zotero_data_dir: Optional Zotero data directory used to resolve the
+                configured VLM provider, model, and API key.
+        """
+        self._zotero_data_dir = zotero_data_dir
+        self._errors: dict[str, str] = {}
+
+    @property
+    def converter_id(self) -> str:
+        """Return the unique identifier for the VLM image converter strategy."""
+        return IMAGE_CONVERTER_ID
+
+    @property
+    def converter_version(self) -> str:
+        """Return the converter version string."""
+        return "1.0.0"
+
+    def supports(self, content_type: str, source_path: Path) -> bool:
+        """Return True for image MIME types and image file extensions."""
+        return is_image_attachment(content_type, source_path)
+
+    def get_error(self, item_key: str) -> str | None:
+        """Return and clear the failure reason recorded for an item.
+
+        Args:
+            item_key: Zotero item key.
+
+        Returns:
+            Human-readable failure message, or None when the attempt recorded
+            no specific reason (e.g. an unexpected exception).
+        """
+        return self._errors.pop(item_key, None)
+
+    def convert(
+        self,
+        item_key: str,
+        source_path: Path,
+        content_type: str,
+        cache_dir: Path,
+        options: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Describe an image attachment with the VLM and return a figure block.
+
+        Args:
+            item_key: Zotero item key.
+            source_path: Path to the image file on disk.
+            content_type: MIME type of the image file.
+            cache_dir: Item-level bundle directory; the source image is copied
+                into ``images/`` so the bundle stays self-contained.
+            options: Unused by this converter.
+
+        Returns:
+            Markdown containing the image reference and VLM description, or None
+            when the image could not be described (reason kept via
+            ``get_error``).
+        """
+        from zocrates.rag.vlm_captioner import VLMCaptioner
+
+        captioner = VLMCaptioner(zotero_data_dir=self._zotero_data_dir)
+        if not captioner.enabled:
+            self._errors[item_key] = (
+                "Image ingestion requires VLM captioning, which is disabled. "
+                "Enable VLM captioning in Zocrates Settings and convert again."
+            )
+            return None
+
+        images_dir = cache_dir / "images"
+        images_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = re.sub(r"[^\w.\-]+", "_", source_path.name) or (
+            f"image{source_path.suffix.lower()}"
+        )
+        local_path = images_dir / safe_name
+        shutil.copy2(source_path, local_path)
+
+        (
+            caption_text,
+            model_used,
+            _source_flag,
+            failure_reason,
+        ) = captioner.caption_image_detailed(local_path)
+        if not caption_text:
+            local_path.unlink(missing_ok=True)
+            if failure_reason == "decorative":
+                self._errors[item_key] = (
+                    f"The VLM ('{model_used}') classified '{source_path.name}' as "
+                    "decorative, blank, or unreadable and returned no description."
+                )
+            else:
+                self._errors[item_key] = (
+                    f"VLM captioning failed for '{source_path.name}' using "
+                    f"'{captioner.model}' (see backend logs for the provider error)."
+                )
+            return None
+
+        # Neutralize Markdown-breaking characters in the alt text so the image
+        # link stays intact, and quote-escape the model id for the XML tag.
+        alt_text = re.sub(r"\s+", " ", re.sub(r"[\[\]()]+", " ", source_path.stem)).strip() or safe_name
+        escaped_model = html.escape(
+            re.sub(r"[\r\n]+", " ", str(model_used)), quote=True
+        )
+        model_attr = f' data-model="{escaped_model}"' if model_used else ""
+        return (
+            '<figure data-type="image" data-id="f1">\n'
+            f"![{alt_text}](images/{safe_name})\n"
+            f'<synthetic_caption data-source="vlm_standalone"{model_attr}>\n'
+            f"{caption_text.strip()}\n"
+            "</synthetic_caption>\n"
+            "</figure>"
+        )
 
 
 def __getattr__(name: str) -> Any:

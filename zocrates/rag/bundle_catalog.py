@@ -13,6 +13,8 @@ from typing import Any
 
 import yaml
 
+from zocrates.rag.document_converters import IMAGE_ATTACHMENT_SUFFIXES
+
 logger = logging.getLogger(__name__)
 
 RELATION_TYPE_PRECEDENCE: dict[str, int] = {
@@ -348,7 +350,7 @@ def generate_item_index_md(
         else None
     )
 
-    image_extensions = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
+    image_extensions = IMAGE_ATTACHMENT_SUFFIXES
     images_dir = item_dir / "images"
     image_links: list[str] = []
     if images_dir.exists() and images_dir.is_dir():

@@ -137,6 +137,25 @@ class TestAssetsEndpoint:
         assert res.headers["content-type"].startswith("image/png")
         assert res.content == png_bytes
 
+    def test_bmp_and_tiff_assets_served_with_media_type(self, client, cache_fixture) -> None:
+        mock_syncer, _ = cache_fixture
+        images_dir = mock_syncer.processor._cache_dir / "ABCD1234" / "images"
+        bmp_bytes = b"BMfakepixels"
+        tiff_bytes = b"II*\x00faketiff"
+        (images_dir / "figure_4.bmp").write_bytes(bmp_bytes)
+        (images_dir / "figure_5.tiff").write_bytes(tiff_bytes)
+
+        with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer):
+            bmp_res = client.get("/assets/ABCD1234/images/figure_4.bmp")
+            tiff_res = client.get("/assets/ABCD1234/images/figure_5.tiff")
+
+        assert bmp_res.status_code == 200
+        assert bmp_res.headers["content-type"].startswith("image/bmp")
+        assert bmp_res.content == bmp_bytes
+        assert tiff_res.status_code == 200
+        assert tiff_res.headers["content-type"].startswith("image/tiff")
+        assert tiff_res.content == tiff_bytes
+
     def test_traversal_attempt_returns_404(self, client, cache_fixture) -> None:
         mock_syncer, _ = cache_fixture
         with patch("zocrates.fast_api_app.get_syncer", return_value=mock_syncer):

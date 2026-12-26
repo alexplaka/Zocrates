@@ -87,7 +87,6 @@ async function runTests() {
     const nonConvertible = [
       { contentType: "application/x-msdownload", filename: "setup.exe" },
       { contentType: "application/zip", filename: "data.zip" },
-      { contentType: "image/png", filename: "photo.png" },
       { contentType: "audio/mpeg", filename: "podcast.mp3" },
     ];
 
@@ -107,6 +106,67 @@ async function runTests() {
     // Null or non-attachment
     assert.strictEqual(AutoConverter.isConvertibleAttachment(null), false);
     assert.strictEqual(AutoConverter.isConvertibleAttachment({ isAttachment: () => false }), false);
+  });
+
+  test("isConvertibleAttachment: accepts image attachments for VLM ingestion", () => {
+    const images = [
+      { contentType: "image/png", filename: "photo.png" },
+      { contentType: "image/jpeg", filename: "scan.jpg" },
+      { contentType: "", filename: "diagram.svg" },
+      { contentType: "IMAGE/PNG", filename: "upper.png" },
+      { contentType: "application/octet-stream", filename: "generic.png" },
+    ];
+
+    for (const f of images) {
+      const item = {
+        isAttachment: () => true,
+        attachmentContentType: f.contentType,
+        getFilename: () => f.filename,
+      };
+      assert.strictEqual(
+        AutoConverter.isConvertibleAttachment(item),
+        true,
+        `Expected ${f.filename} (${f.contentType}) to be convertible`
+      );
+    }
+  });
+
+  test("isConvertibleAttachment: rejects note-embedded images (link mode 4)", () => {
+    const embedded = {
+      isAttachment: () => true,
+      attachmentLinkMode: 4,
+      attachmentContentType: "image/png",
+      getFilename: () => "image.png",
+    };
+    const imported = {
+      isAttachment: () => true,
+      attachmentLinkMode: 0,
+      attachmentContentType: "image/png",
+      getFilename: () => "image.png",
+    };
+
+    assert.strictEqual(AutoConverter.isConvertibleAttachment(embedded), false);
+    assert.strictEqual(AutoConverter.isConvertibleAttachment(imported), true);
+  });
+
+  test("isConvertibleAttachment: an explicit non-image MIME wins over an image extension", () => {
+    const rejected = [
+      { contentType: "application/zip", filename: "archive.png" },
+      { contentType: "image/jpg", filename: "photo.jpg" },
+    ];
+
+    for (const f of rejected) {
+      const item = {
+        isAttachment: () => true,
+        attachmentContentType: f.contentType,
+        getFilename: () => f.filename,
+      };
+      assert.strictEqual(
+        AutoConverter.isConvertibleAttachment(item),
+        false,
+        `Expected ${f.filename} (${f.contentType}) to be rejected`
+      );
+    }
   });
 
   // 3. resolveItemTitle
@@ -157,7 +217,51 @@ async function runTests() {
     assert.strictEqual(AutoConverter.getConverterDisplayName("docling_local"), "Docling (Local)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("docling"), "Docling (Local)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("markitdown"), "MarkItDown (Local)");
+    assert.strictEqual(AutoConverter.getConverterDisplayName("vlm_image"), "VLM (Image)");
     assert.strictEqual(AutoConverter.getConverterDisplayName("custom_engine"), "custom_engine");
+  });
+
+  await testAsync("processQueue: failed conversion does not block a later re-enqueue", async () => {
+    AutoConverter.destroy();
+    const attItem = {
+      key: "ATT_RETRY_KEY",
+      parentItemID: null,
+      isAttachment: () => true,
+      attachmentContentType: "application/pdf",
+      getFilename: () => "paper.pdf",
+    };
+    const originalConvert = AutoConverter.convertSingleItem;
+    let attempts = 0;
+    AutoConverter.convertSingleItem = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("transient VLM failure");
+    };
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    try {
+      AutoConverter.enqueueItem(attItem);
+      await flush();
+      assert.strictEqual(attempts, 1, "First conversion attempt should run");
+      assert.strictEqual(
+        AutoConverter._convertedCache.has(attItem.key),
+        false,
+        "A failed conversion must not mark the key as converted"
+      );
+      assert.strictEqual(
+        AutoConverter._activeConversions.has(attItem.key),
+        false,
+        "The in-flight marker must be cleared after failure"
+      );
+
+      AutoConverter.enqueueItem(attItem);
+      await flush();
+      assert.strictEqual(attempts, 2, "Re-enqueue after failure must retry conversion");
+    } finally {
+      AutoConverter.convertSingleItem = originalConvert;
+      AutoConverter.destroy();
+    }
   });
 
   // 5. Deletion & Rematerialization

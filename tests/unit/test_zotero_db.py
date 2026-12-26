@@ -315,6 +315,56 @@ def test_attachment_title_fallbacks(temp_zotero_db):
     assert titles["ATTACH14"] == "article.html"
 
 
+def test_attachment_getters_accept_empty_mime_image_suffixes(tmp_path):
+    """Empty-MIME image attachments are eligible through their resolved suffix."""
+    db_path = tmp_path / "zotero_images.sqlite"
+    storage_dir = tmp_path / "storage"
+    storage_dir.mkdir()
+
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(_ZOTERO_TEST_SCHEMA)
+    conn.execute("INSERT INTO items (itemID, itemTypeID, key) VALUES (10, 1, 'PARENT01')")
+
+    fixtures = [
+        (11, "ATT_PNG1", 10, "", "diagram.png"),
+        (12, "ATT_SVG1", None, "", "diagram.svg"),
+        (13, "ATT_EXE1", 10, "", "tool.exe"),
+        (14, "ATT_ZIP1", 10, "application/zip", "archive.png"),
+        (15, "ATT_TXT1", 10, "", "notes.txt"),
+        (16, "ATT_UPIMG", 10, "IMAGE/PNG", "upper.png"),
+    ]
+    for item_id, key, parent_id, content_type, filename in fixtures:
+        conn.execute(
+            "INSERT INTO items (itemID, itemTypeID, key) VALUES (?, 2, ?)",
+            (item_id, key),
+        )
+        conn.execute(
+            "INSERT INTO itemAttachments (itemID, parentItemID, contentType, path) VALUES (?, ?, ?, ?)",
+            (item_id, parent_id, content_type, f"storage:{filename}"),
+        )
+        att_dir = storage_dir / key
+        att_dir.mkdir()
+        (att_dir / filename).write_bytes(b"image-bytes")
+    conn.commit()
+    conn.close()
+
+    z_db = ZoteroDB(db_path, storage_dir)
+
+    # MIME matching is case-insensitive; contradictory explicit MIME types win
+    # and the suffix fallback applies to images only.
+    child_keys = {att.item_key for att in z_db.get_attachments(10)}
+    assert child_keys == {"ATT_PNG1", "ATT_UPIMG"}
+
+    all_keys = {att.item_key for att in z_db.get_all_attachments()}
+    assert all_keys == {"ATT_PNG1", "ATT_UPIMG"}
+
+    standalone_keys = {att.item_key for att in z_db.get_standalone_attachments()}
+    assert standalone_keys == {"ATT_SVG1"}
+
+    # The suffix mapping still respects an explicit narrower MIME filter.
+    assert z_db.get_attachments(10, content_types=("application/pdf",)) == []
+
+
 def test_publication_fallback_priority(tmp_path):
     """Verify that ZoteroDB prioritizes publicationTitle, proceedingsTitle, repository, etc."""
     db_path = tmp_path / "zotero_pub.sqlite"
