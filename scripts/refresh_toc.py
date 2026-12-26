@@ -153,7 +153,10 @@ def refresh_tocs(
         if not abstract:
             print(f"🔄 [{item_key}] Generating summary for '{title[:35]}...'")
             abstract, abstract_source = generate_summary(
-                raw_md, title=title, zotero_data_dir=zotero_dir
+                raw_md,
+                title=title,
+                zotero_data_dir=zotero_dir,
+                extractive_only=(r["converter_id"] == "vlm_image"),
             )
 
         toc_json, toc_md = generate_toc(

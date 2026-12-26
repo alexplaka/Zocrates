@@ -31,6 +31,7 @@ from typing import Any
 
 from zocrates.config import get_datalab_processing_mode, validate_datalab_mode
 from zocrates.rag.document_converters import (
+    IMAGE_CONVERTER_ID,
     BaseDocumentConverter,
     DatalabConverter,
     DirectReadConverter,
@@ -1637,7 +1638,13 @@ class DocumentProcessor:
             try:
                 from zocrates.rag.summary_generator import generate_summary
 
-                summary_text, src = generate_summary(clean_md, title=title)
+                # Image bundles already carry a dense VLM description; summarizing
+                # it with another model call is redundant, so stay extractive.
+                summary_text, src = generate_summary(
+                    clean_md,
+                    title=title,
+                    extractive_only=(converter_id == IMAGE_CONVERTER_ID),
+                )
                 effective_abstract = summary_text
                 effective_abstract_source = src
             except Exception as exc:

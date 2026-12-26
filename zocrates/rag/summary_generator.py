@@ -43,6 +43,10 @@ _IN_BODY_ABSTRACT_RE = re.compile(
 _CODE_FENCE_RE = re.compile(r"(```[\s\S]*?```|~~~[\s\S]*?~~~)", re.MULTILINE)
 _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->", re.MULTILINE)
 _FIGURE_BLOCK_RE = re.compile(r"<figure\b[^>]*>[\s\S]*?</figure>", re.IGNORECASE | re.MULTILINE)
+_SYNTHETIC_CAPTION_RE = re.compile(
+    r"<synthetic_caption\b[^>]*>([\s\S]*?)</synthetic_caption>",
+    re.IGNORECASE,
+)
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 _MD_FORMAT_RE = re.compile(r"(\*\*|__|\*|_|`|~~)")
 _BOILERPLATE_LINE_RE = re.compile(
@@ -190,12 +194,39 @@ def extract_lead_text(text: str) -> str:
     return "No abstract or summary available."
 
 
+def extract_caption_summary(text: str) -> str:
+    """Summarize an already-descriptive caption extractively, without an LLM.
+
+    Image bundles contain a single figure whose ``<synthetic_caption>`` is the
+    VLM description itself, so a second model call to summarize it adds cost
+    without adding information.
+
+    Args:
+        text: Converted Markdown document text (with or without frontmatter).
+
+    Returns:
+        Clean caption text truncated at a sentence boundary.
+    """
+    body = strip_existing_frontmatter(text).strip()
+    if not body:
+        return "No abstract or summary available."
+
+    caption_match = _SYNTHETIC_CAPTION_RE.search(body)
+    candidate = caption_match.group(1) if caption_match else body
+    cleaned = _clean_markdown_prose(candidate)
+    if not cleaned:
+        return "No abstract or summary available."
+
+    return _truncate_to_sentence_boundary(cleaned, max_chars=900, max_words=150)
+
+
 def generate_summary(
     text: str,
     title: str | None = None,
     zotero_data_dir: Path | str | None = None,
     model: str | None = None,
     timeout: float = DEFAULT_SUMMARY_TIMEOUT_SECONDS,
+    extractive_only: bool = False,
 ) -> tuple[str, str]:
     """Generate a concise document summary using LiteLLM with extractive fallback.
 
@@ -209,6 +240,9 @@ def generate_summary(
         zotero_data_dir: Optional Zotero data directory for loading config/keys.
         model: Optional explicit model override.
         timeout: Request timeout in seconds (default: 10s).
+        extractive_only: Skip the model call and return a deterministic
+            extractive summary (image bundles, whose VLM description is
+            already a dense caption).
 
     Returns:
         A 2-tuple of `(summary_text, source_tag)` where source_tag is 'generated' or 'extractive'.
@@ -216,6 +250,9 @@ def generate_summary(
     body = strip_existing_frontmatter(text).strip()
     if not body:
         return ("No abstract or summary available.", "extractive")
+
+    if extractive_only:
+        return (extract_caption_summary(body), "extractive")
 
     # Guardrail: Truncate input to lead text budget (~3500 chars)
     lead_input = body[:DEFAULT_SUMMARY_MAX_INPUT_CHARS]
