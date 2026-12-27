@@ -15703,6 +15703,21 @@ function applyPendingDetachedState(state) {
 }
 window.applyPendingDetachedState = applyPendingDetachedState;
 
+// Consume any pending cross-window state written by bootstrap (sidebar move or
+// detached-window handoff) once the initial session load has settled, so the
+// restore never depends on the iframe load event or a later focus event.
+function consumePendingDetachedState() {
+  try {
+    const z = resolveZotero()?.Zocrates;
+    if (!z || !z._detachedState) return;
+    const st = z._detachedState;
+    delete z._detachedState;
+    z._detachedNeedsRefresh = false;
+    applyPendingDetachedState(st);
+  } catch (e) {}
+}
+window.consumePendingDetachedState = consumePendingDetachedState;
+
 window.addEventListener("focus", () => {
   loadSavedTheme();
   loadSavedFontSize();
@@ -15963,7 +15978,13 @@ if (isDetached) {
 if (typeof module === "undefined") {
   installActivityListeners();
   _backendPollingEnabled = true;
-  loadSessions();
+  if (isDetached) {
+    loadSessions();
+  } else {
+    // Apply any state handed off by a sidebar move once the initial session
+    // load has settled (independent of the iframe load event).
+    loadSessions().then(consumePendingDetachedState).catch(consumePendingDetachedState);
+  }
   loadNotifications();
   checkBackendStatus();
   // Phase 7 onboarding: mount-time state read (restart recovery / reload
