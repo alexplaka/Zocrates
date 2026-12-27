@@ -749,8 +749,7 @@ function zocratesSelectedItemsForWindow(win) {
     try {
       if (pane.libraryView && pane.libraryView.itemsView &&
           typeof pane.libraryView.itemsView.getSelectedItems === "function") {
-        const viewItems = pane.libraryView.itemsView.getSelectedItems();
-        if (viewItems && viewItems.length) return viewItems;
+        return pane.libraryView.itemsView.getSelectedItems() || [];
       }
     } catch (e) {}
     if (typeof pane.getSelectedItems === "function") return pane.getSelectedItems() || [];
@@ -983,15 +982,25 @@ function findLayoutContainer(doc) {
   // Strategy 1: Find #zotero-context-pane (right details pane) and use its parent
   let contextPane = doc.getElementById("zotero-context-pane");
   if (contextPane && contextPane.parentNode) {
-    return rejectLibraryView(contextPane.parentNode);
+    let container = rejectLibraryView(contextPane.parentNode);
+    if (container) return container;
   }
 
-  // Strategy 2: Find the main-pane container (last resort; absent in Zotero 11)
+  // Strategy 2: Find #zotero-items-pane and use its parent (Zotero 10 layout; on
+  // Zotero 11 it lives inside <library-view>, so it is rejected there)
+  let itemsPane = doc.getElementById("zotero-items-pane");
+  if (itemsPane && itemsPane.parentNode) {
+    let container = rejectLibraryView(itemsPane.parentNode);
+    if (container) return container;
+  }
+
+  // Strategy 3: Find the main-pane container (last resort; absent in Zotero 11)
   let mainPane = doc.getElementById("main-pane");
   if (mainPane) {
     // Look for the first hbox child that contains the pane layout
     let hbox = mainPane.querySelector("hbox");
-    if (hbox) return rejectLibraryView(hbox);
+    let container = hbox ? rejectLibraryView(hbox) : null;
+    if (container) return container;
     return rejectLibraryView(mainPane);
   }
 
@@ -2659,35 +2668,9 @@ function saveStoredApiKey(keyName, apiKey) {
   const loginMgr = getLoginManager();
   if (loginMgr) {
     try {
-      if (typeof loginMgr.searchLoginsAsync === "function") {
-        try {
-          loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
-            for (const l of (logins || [])) {
-              try {
-                if (typeof loginMgr.removeLoginAsync === "function") {
-                  await loginMgr.removeLoginAsync(l);
-                } else if (typeof loginMgr.removeLogin === "function") {
-                  loginMgr.removeLogin(l);
-                }
-              } catch (e) {}
-            }
-          }).catch(() => {});
-        } catch (e) {}
-      } else if (typeof loginMgr.findLogins === "function") {
-        for (const target of targets) {
-          try {
-            const logins = loginMgr.findLogins(hostname, null, target) || [];
-            for (const l of logins) {
-              if (typeof loginMgr.removeLogin === "function") {
-                loginMgr.removeLogin(l);
-              }
-            }
-          } catch (e) {}
-        }
-      }
+      let loginInfo = null;
       if (val) {
         const canonicalTarget = targets[0] || keyName;
-        let loginInfo = null;
         if (typeof Cc !== "undefined" && typeof Ci !== "undefined" && Cc["@mozilla.org/login-manager/loginInfo;1"]) {
           loginInfo = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
           loginInfo.init(hostname, null, canonicalTarget, canonicalTarget, val, "", "");
@@ -2707,13 +2690,67 @@ function saveStoredApiKey(keyName, apiKey) {
             password: val,
           };
         }
+      }
+
+      const matchesCurrentKey = (l) => {
+        try {
+          const realm = l && (l.httpRealm || l.username);
+          return !!realm && targets.includes(realm);
+        } catch (e) { return false; }
+      };
+
+      if (typeof loginMgr.searchLoginsAsync === "function") {
+        try {
+          loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
+            for (const l of (logins || [])) {
+              if (!matchesCurrentKey(l)) continue;
+              try {
+                if (typeof loginMgr.removeLoginAsync === "function") {
+                  await loginMgr.removeLoginAsync(l);
+                } else if (typeof loginMgr.removeLogin === "function") {
+                  loginMgr.removeLogin(l);
+                }
+              } catch (e) {}
+            }
+            if (loginInfo) {
+              try {
+                if (typeof loginMgr.addLoginAsync === "function") {
+                  await loginMgr.addLoginAsync(loginInfo);
+                } else if (typeof loginMgr.addLogin === "function") {
+                  loginMgr.addLogin(loginInfo);
+                }
+              } catch (e) {}
+            }
+          }).catch(() => {});
+        } catch (e) {}
+      } else if (typeof loginMgr.findLogins === "function") {
+        for (const target of targets) {
+          try {
+            const logins = loginMgr.findLogins(hostname, null, target) || [];
+            for (const l of logins) {
+              if (typeof loginMgr.removeLogin === "function") {
+                loginMgr.removeLogin(l);
+              }
+            }
+          } catch (e) {}
+        }
         if (loginInfo) {
+          try {
+            if (typeof loginMgr.addLoginAsync === "function") {
+              loginMgr.addLoginAsync(loginInfo).catch(() => {});
+            } else if (typeof loginMgr.addLogin === "function") {
+              loginMgr.addLogin(loginInfo);
+            }
+          } catch (e) {}
+        }
+      } else if (loginInfo) {
+        try {
           if (typeof loginMgr.addLoginAsync === "function") {
             loginMgr.addLoginAsync(loginInfo).catch(() => {});
           } else if (typeof loginMgr.addLogin === "function") {
-            try { loginMgr.addLogin(loginInfo); } catch (e) {}
+            loginMgr.addLogin(loginInfo);
           }
-        }
+        } catch (e) {}
       }
     } catch (e) {}
   }

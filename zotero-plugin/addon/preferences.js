@@ -961,36 +961,9 @@ function initZocratesPreferences() {
     const loginMgr = getLoginManager();
     if (loginMgr) {
       try {
-        if (typeof loginMgr.searchLoginsAsync === "function") {
-          try {
-            loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
-              for (const l of (logins || [])) {
-                try {
-                  if (typeof loginMgr.removeLoginAsync === "function") {
-                    await loginMgr.removeLoginAsync(l);
-                  } else if (typeof loginMgr.removeLogin === "function") {
-                    loginMgr.removeLogin(l);
-                  }
-                } catch (e) {}
-              }
-            }).catch(() => {});
-          } catch (e) {}
-        } else if (typeof loginMgr.findLogins === "function") {
-          for (const target of targets) {
-            try {
-              const logins = loginMgr.findLogins(hostname, null, target) || [];
-              for (const l of logins) {
-                if (typeof loginMgr.removeLogin === "function") {
-                  loginMgr.removeLogin(l);
-                }
-              }
-            } catch (e) {}
-          }
-        }
-
+        let loginInfo = null;
         if (val) {
           const canonicalTarget = targets[0] || keyName;
-          let loginInfo = null;
           if (typeof Cc !== "undefined" && typeof Ci !== "undefined" && Cc["@mozilla.org/login-manager/loginInfo;1"]) {
             loginInfo = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
             loginInfo.init(hostname, null, canonicalTarget, canonicalTarget, val, "", "");
@@ -1010,13 +983,67 @@ function initZocratesPreferences() {
               password: val,
             };
           }
+        }
+
+        const matchesCurrentKey = (l) => {
+          try {
+            const realm = l && (l.httpRealm || l.username);
+            return !!realm && targets.includes(realm);
+          } catch (e) { return false; }
+        };
+
+        if (typeof loginMgr.searchLoginsAsync === "function") {
+          try {
+            loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
+              for (const l of (logins || [])) {
+                if (!matchesCurrentKey(l)) continue;
+                try {
+                  if (typeof loginMgr.removeLoginAsync === "function") {
+                    await loginMgr.removeLoginAsync(l);
+                  } else if (typeof loginMgr.removeLogin === "function") {
+                    loginMgr.removeLogin(l);
+                  }
+                } catch (e) {}
+              }
+              if (loginInfo) {
+                try {
+                  if (typeof loginMgr.addLoginAsync === "function") {
+                    await loginMgr.addLoginAsync(loginInfo);
+                  } else if (typeof loginMgr.addLogin === "function") {
+                    loginMgr.addLogin(loginInfo);
+                  }
+                } catch (e) {}
+              }
+            }).catch(() => {});
+          } catch (e) {}
+        } else if (typeof loginMgr.findLogins === "function") {
+          for (const target of targets) {
+            try {
+              const logins = loginMgr.findLogins(hostname, null, target) || [];
+              for (const l of logins) {
+                if (typeof loginMgr.removeLogin === "function") {
+                  loginMgr.removeLogin(l);
+                }
+              }
+            } catch (e) {}
+          }
           if (loginInfo) {
+            try {
+              if (typeof loginMgr.addLoginAsync === "function") {
+                loginMgr.addLoginAsync(loginInfo).catch(() => {});
+              } else if (typeof loginMgr.addLogin === "function") {
+                loginMgr.addLogin(loginInfo);
+              }
+            } catch (e) {}
+          }
+        } else if (loginInfo) {
+          try {
             if (typeof loginMgr.addLoginAsync === "function") {
               loginMgr.addLoginAsync(loginInfo).catch(() => {});
             } else if (typeof loginMgr.addLogin === "function") {
-              try { loginMgr.addLogin(loginInfo); } catch (e) {}
+              loginMgr.addLogin(loginInfo);
             }
-          }
+          } catch (e) {}
         }
       } catch (e) {
         if (typeof Zotero !== "undefined" && Zotero.debug) {

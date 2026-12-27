@@ -4643,15 +4643,17 @@ function readSelectedItemsNow() {
     if (!pane) return [];
     // Prefer the active library view's items view (Zotero 11), then the pane wrapper
     let items = [];
+    let usedLibraryView = false;
     try {
       if (pane.libraryView?.itemsView?.getSelectedItems) {
         items = pane.libraryView.itemsView.getSelectedItems() || [];
+        usedLibraryView = true;
       }
     } catch (e) {}
-    if ((!items || !items.length) && pane.itemsView?.getSelectedItems) {
+    if (!usedLibraryView && pane.itemsView?.getSelectedItems) {
       try { items = pane.itemsView.getSelectedItems() || []; } catch (e) {}
     }
-    if ((!items || !items.length) && typeof pane.getSelectedItems === "function") {
+    if (!usedLibraryView && typeof pane.getSelectedItems === "function") {
       try { items = pane.getSelectedItems() || []; } catch (e) {}
     }
     
@@ -4712,7 +4714,14 @@ function setupTreeClickListener() {
     const parentDoc = window.parent?.document;
     if (!parentDoc || typeof parentDoc.addEventListener !== "function") return;
 
-    _treeClickHandler = () => {
+    _treeClickHandler = (event) => {
+      try {
+        const target = event && event.target;
+        if (!target || typeof target.closest !== "function") return;
+        if (!target.closest("#zotero-items-tree, #zotero-items-pane, .zotero-items-tree, .zotero-items-pane")) return;
+      } catch (e) {
+        return;
+      }
       console.log("Zocrates: library tree clicked, resetting manual closes");
       if (!isStickyMode) {
         removedKeys.clear();
