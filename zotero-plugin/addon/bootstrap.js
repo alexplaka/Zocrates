@@ -230,7 +230,7 @@ function startup(data, reason) {
 
   // Load item pane section helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/itemPane.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/itemPane.js", Zotero.Zocrates);
     if (Zotero.Zocrates.ZocratesItemPane) {
       Zotero.Zocrates.ZocratesItemPane.register();
     }
@@ -240,21 +240,21 @@ function startup(data, reason) {
 
   // Load batch converter helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/batchConverter.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/batchConverter.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading batchConverter.js: " + e);
   }
 
   // Load info modal helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/infoModal.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/infoModal.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading infoModal.js: " + e);
   }
 
   // Load auto converter helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/autoConverter.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/autoConverter.js", Zotero.Zocrates);
     if (Zotero.Zocrates.AutoConverter) {
       Zotero.Zocrates.AutoConverter.init();
     }
@@ -264,14 +264,14 @@ function startup(data, reason) {
 
   // Load scholar import helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/scholarImport.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/scholarImport.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading scholarImport.js: " + e);
   }
 
   // Load reader context helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/readerContext.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/readerContext.js", Zotero.Zocrates);
     if (Zotero.Zocrates.ReaderContext) {
       Zotero.Zocrates.ReaderContext.init();
     }
@@ -285,7 +285,7 @@ function startup(data, reason) {
 
   // Load deterministic port offset helper (Python/JS parity formula)
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/portOffset.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/portOffset.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading portOffset.js: " + e);
   }
@@ -411,9 +411,35 @@ function onMainWindowUnload({ window }) {
   removeFromWindow(window);
 }
 
+// Zotero 11 additionally calls this per library view. The sidebar is mounted at the
+// window level, so we only use it to retry injection if onMainWindowLoad could not
+// find a layout container yet.
+function onLibraryViewLoad({ window }) {
+  try {
+    if (window && window.document && !window.document.getElementById("zocrates-sidebar")) {
+      maybeInjectSidebar(window);
+    }
+  } catch (e) {}
+}
+
 // ---------------------------------------------------------------------------
 // UI Injection
 // ---------------------------------------------------------------------------
+
+// Version-safe sub-script loading: Zotero 11 disallows loadSubScript on some
+// principals and prefers loadSubScriptWithOptions({ target, allowUnsafeURL }).
+function loadZocratesSubScript(url, target) {
+  try {
+    if (typeof Services !== "undefined" && Services.scriptloader &&
+        typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
+      Services.scriptloader.loadSubScriptWithOptions(url, { target, allowUnsafeURL: true });
+      return;
+    }
+  } catch (e) {
+    try { Zotero.debug("Zocrates: loadSubScriptWithOptions failed, falling back: " + e); } catch (_) {}
+  }
+  Services.scriptloader.loadSubScript(url, target);
+}
 
 function addToWindow(window) {
   let doc = window.document;
@@ -715,6 +741,25 @@ function injectToolbarButton(window) {
 // Context Menu Injection (zotero-itemmenu)
 // ---------------------------------------------------------------------------
 
+function zocratesSelectedItemsForWindow(win) {
+  try {
+    const pane = win && win.ZoteroPane;
+    if (!pane) return [];
+    // Zotero 11: per-tab library views; prefer the active view's items view
+    try {
+      if (pane.libraryView && pane.libraryView.itemsView &&
+          typeof pane.libraryView.itemsView.getSelectedItems === "function") {
+        const viewItems = pane.libraryView.itemsView.getSelectedItems();
+        if (viewItems && viewItems.length) return viewItems;
+      }
+    } catch (e) {}
+    if (typeof pane.getSelectedItems === "function") return pane.getSelectedItems() || [];
+    return [];
+  } catch (e) {
+    return [];
+  }
+}
+
 function injectItemContextMenu(window) {
   let doc = window.document;
   let itemMenu = doc.getElementById("zotero-itemmenu");
@@ -734,7 +779,7 @@ function injectItemContextMenu(window) {
   miDatalab.id = "zocrates-itemmenu-datalab";
   miDatalab.setAttribute("label", "Convert with Datalab (Cloud)...");
   miDatalab.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "datalab", { window });
     }
@@ -746,7 +791,7 @@ function injectItemContextMenu(window) {
   miDocling.id = "zocrates-itemmenu-docling";
   miDocling.setAttribute("label", "Convert with Docling (Local)...");
   miDocling.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "docling_local", { window });
     }
@@ -758,7 +803,7 @@ function injectItemContextMenu(window) {
   miMarkitdown.id = "zocrates-itemmenu-markitdown";
   miMarkitdown.setAttribute("label", "Convert with MarkItDown (Local)...");
   miMarkitdown.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "markitdown", { window });
     }
@@ -774,7 +819,7 @@ function injectItemContextMenu(window) {
   miStatus.id = "zocrates-itemmenu-status";
   miStatus.setAttribute("label", "Check Conversion Status...");
   miStatus.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.checkConversionStatus(items, window);
     }
@@ -785,7 +830,7 @@ function injectItemContextMenu(window) {
 
   // Toggle visibility on popupshowing
   let onPopupShowing = () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     let hasValidSelection = items && items.length > 0 && items.some(item => {
       if (!item) return false;
       if (typeof item.isAttachment === "function" && item.isAttachment()) return true;
@@ -861,34 +906,39 @@ function injectSidebar(window) {
   iframe.style.cssText = "border: none; width: 100%; height: 100%;";
 
   sidebarBox.appendChild(iframe);
+
   container.appendChild(splitter);
   container.appendChild(sidebarBox);
 }
 
 /**
  * Locate the horizontal box container that holds Zotero's three-pane layout.
- * We try multiple selectors for robustness across Zotero versions.
+ * We try multiple selectors for robustness across Zotero versions (Zotero 11
+ * nests #zotero-items-pane inside a <library-view>, so that node is never a
+ * safe injection point).
  */
 function findLayoutContainer(doc) {
+  // Never inject inside a <library-view> (Zotero 11 per-tab library views).
+  const rejectLibraryView = (node) => {
+    try {
+      if (node && node.closest && node.closest("library-view")) return null;
+    } catch (e) {}
+    return node;
+  };
+
   // Strategy 1: Find #zotero-context-pane (right details pane) and use its parent
   let contextPane = doc.getElementById("zotero-context-pane");
   if (contextPane && contextPane.parentNode) {
-    return contextPane.parentNode;
+    return rejectLibraryView(contextPane.parentNode);
   }
 
-  // Strategy 2: Find #zotero-items-pane and use its parent
-  let itemsPane = doc.getElementById("zotero-items-pane");
-  if (itemsPane && itemsPane.parentNode) {
-    return itemsPane.parentNode;
-  }
-
-  // Strategy 3: Find the main-pane container
+  // Strategy 2: Find the main-pane container (last resort; absent in Zotero 11)
   let mainPane = doc.getElementById("main-pane");
   if (mainPane) {
     // Look for the first hbox child that contains the pane layout
     let hbox = mainPane.querySelector("hbox");
-    if (hbox) return hbox;
-    return mainPane;
+    if (hbox) return rejectLibraryView(hbox);
+    return rejectLibraryView(mainPane);
   }
 
   return null;
@@ -2519,7 +2569,21 @@ function saveStoredApiKey(keyName, apiKey) {
   const loginMgr = getLoginManager();
   if (loginMgr) {
     try {
-      if (typeof loginMgr.findLogins === "function") {
+      if (typeof loginMgr.searchLoginsAsync === "function") {
+        try {
+          loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
+            for (const l of (logins || [])) {
+              try {
+                if (typeof loginMgr.removeLoginAsync === "function") {
+                  await loginMgr.removeLoginAsync(l);
+                } else if (typeof loginMgr.removeLogin === "function") {
+                  loginMgr.removeLogin(l);
+                }
+              } catch (e) {}
+            }
+          }).catch(() => {});
+        } catch (e) {}
+      } else if (typeof loginMgr.findLogins === "function") {
         for (const target of targets) {
           try {
             const logins = loginMgr.findLogins(hostname, null, target) || [];
@@ -2554,10 +2618,10 @@ function saveStoredApiKey(keyName, apiKey) {
           };
         }
         if (loginInfo) {
-          if (typeof loginMgr.addLogin === "function") {
-            try { loginMgr.addLogin(loginInfo); } catch (e) {}
-          } else if (typeof loginMgr.addLoginAsync === "function") {
+          if (typeof loginMgr.addLoginAsync === "function") {
             loginMgr.addLoginAsync(loginInfo).catch(() => {});
+          } else if (typeof loginMgr.addLogin === "function") {
+            try { loginMgr.addLogin(loginInfo); } catch (e) {}
           }
         }
       }
@@ -2572,7 +2636,24 @@ function loadStoredApiKey(keyName) {
   const hostname = "chrome://zocrates";
   const loginMgr = getLoginManager();
 
-  // 1. Check Login Manager first
+  // 1. Check Zotero.Prefs (guaranteed persistent store; always written by saveStoredApiKey)
+  try {
+    if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
+      const prefKeys = getApiKeyPrefKeys(keyName);
+      for (const pk of prefKeys) {
+        const v = Zotero.Prefs.get(pk, true);
+        if (v && typeof v === "string" && v.trim()) {
+          return v.trim();
+        }
+      }
+    }
+  } catch (e) {
+    if (typeof Zotero !== "undefined" && Zotero.debug) {
+      Zotero.debug("Zocrates: Error reading API key from Zotero.Prefs: " + e);
+    }
+  }
+
+  // 2. Check Login Manager as a secondary fallback (Zotero 11 removed findLogins)
   if (loginMgr) {
     try {
       if (typeof loginMgr.findLogins === "function") {
@@ -2590,23 +2671,6 @@ function loadStoredApiKey(keyName) {
       if (typeof Zotero !== "undefined" && Zotero.debug) {
         Zotero.debug("Zocrates: Note reading API key from login manager: " + e);
       }
-    }
-  }
-
-  // 2. Check Zotero.Prefs (guaranteed persistent store)
-  try {
-    if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
-      const prefKeys = getApiKeyPrefKeys(keyName);
-      for (const pk of prefKeys) {
-        const v = Zotero.Prefs.get(pk, true);
-        if (v && typeof v === "string" && v.trim()) {
-          return v.trim();
-        }
-      }
-    }
-  } catch (e) {
-    if (typeof Zotero !== "undefined" && Zotero.debug) {
-      Zotero.debug("Zocrates: Error reading API key from Zotero.Prefs: " + e);
     }
   }
 

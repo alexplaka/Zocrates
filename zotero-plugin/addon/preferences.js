@@ -961,7 +961,21 @@ function initZocratesPreferences() {
     const loginMgr = getLoginManager();
     if (loginMgr) {
       try {
-        if (typeof loginMgr.findLogins === "function") {
+        if (typeof loginMgr.searchLoginsAsync === "function") {
+          try {
+            loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
+              for (const l of (logins || [])) {
+                try {
+                  if (typeof loginMgr.removeLoginAsync === "function") {
+                    await loginMgr.removeLoginAsync(l);
+                  } else if (typeof loginMgr.removeLogin === "function") {
+                    loginMgr.removeLogin(l);
+                  }
+                } catch (e) {}
+              }
+            }).catch(() => {});
+          } catch (e) {}
+        } else if (typeof loginMgr.findLogins === "function") {
           for (const target of targets) {
             try {
               const logins = loginMgr.findLogins(hostname, null, target) || [];
@@ -997,10 +1011,10 @@ function initZocratesPreferences() {
             };
           }
           if (loginInfo) {
-            if (typeof loginMgr.addLogin === "function") {
-              try { loginMgr.addLogin(loginInfo); } catch (e) {}
-            } else if (typeof loginMgr.addLoginAsync === "function") {
+            if (typeof loginMgr.addLoginAsync === "function") {
               loginMgr.addLoginAsync(loginInfo).catch(() => {});
+            } else if (typeof loginMgr.addLogin === "function") {
+              try { loginMgr.addLogin(loginInfo); } catch (e) {}
             }
           }
         }

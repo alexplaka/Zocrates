@@ -4641,8 +4641,19 @@ function readSelectedItemsNow() {
   try {
     const pane = resolveZoteroPane();
     if (!pane) return [];
-    // Try itemsView first (more direct), then the pane wrapper
-    const items = pane.itemsView?.getSelectedItems?.() || pane.getSelectedItems?.() || [];
+    // Prefer the active library view's items view (Zotero 11), then the pane wrapper
+    let items = [];
+    try {
+      if (pane.libraryView?.itemsView?.getSelectedItems) {
+        items = pane.libraryView.itemsView.getSelectedItems() || [];
+      }
+    } catch (e) {}
+    if ((!items || !items.length) && pane.itemsView?.getSelectedItems) {
+      try { items = pane.itemsView.getSelectedItems() || []; } catch (e) {}
+    }
+    if ((!items || !items.length) && typeof pane.getSelectedItems === "function") {
+      try { items = pane.getSelectedItems() || []; } catch (e) {}
+    }
     
     // Map attachments to parent items and de-duplicate by key
     const mappedItems = [];
@@ -4699,9 +4710,7 @@ function setupTreeClickListener() {
   if (clickListenerAttached) return;
   try {
     const parentDoc = window.parent?.document;
-    if (!parentDoc) return;
-    const treeEl = parentDoc.getElementById("zotero-items-tree");
-    if (!treeEl) return;
+    if (!parentDoc || typeof parentDoc.addEventListener !== "function") return;
 
     _treeClickHandler = () => {
       console.log("Zocrates: library tree clicked, resetting manual closes");
@@ -4710,7 +4719,9 @@ function setupTreeClickListener() {
       }
       lastActiveKeysStr = ""; // Force poll to re-read and apply selection
     };
-    treeEl.addEventListener("click", _treeClickHandler);
+    // Capture-phase listener on the parent document so it survives Zotero 11's
+    // per-view item tree destruction/recreation and covers every library tab.
+    parentDoc.addEventListener("click", _treeClickHandler, true);
     clickListenerAttached = true;
     console.log("Zocrates: Tree click listener attached successfully");
   } catch (e) {
@@ -4793,6 +4804,13 @@ function resolveZoteroPane() {
   } catch (e) {}
 
   try {
+    const pane = zot?.getActiveZoteroPane?.();
+    if (pane) {
+      return pane;
+    }
+  } catch (e) {}
+
+  try {
     const mainWin = zot?.getMainWindow?.();
     if (mainWin && mainWin.ZoteroPane) {
       return mainWin.ZoteroPane;
@@ -4810,13 +4828,6 @@ function resolveZoteroPane() {
           return win.ZoteroPane;
         }
       }
-    }
-  } catch (e) {}
-
-  try {
-    const pane = zot?.getActiveZoteroPane?.();
-    if (pane) {
-      return pane;
     }
   } catch (e) {}
 
@@ -15837,6 +15848,9 @@ window.addEventListener("unload", () => {
     try {
       const parentDoc = window.parent?.document;
       if (parentDoc) {
+        if (typeof parentDoc.removeEventListener === "function") {
+          parentDoc.removeEventListener("click", _treeClickHandler, true);
+        }
         const treeEl = parentDoc.getElementById("zotero-items-tree");
         if (treeEl) treeEl.removeEventListener("click", _treeClickHandler);
       }
