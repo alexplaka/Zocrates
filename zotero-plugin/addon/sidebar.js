@@ -15505,7 +15505,9 @@ if (windowToggleBtn) {
 
   windowToggleBtn.addEventListener("click", () => {
     if (isDetached) {
-      // Reattach: Restore embedded sidebar, and close standalone window
+      // Reattach: Restore embedded sidebar, and close standalone window only if
+      // the restore actually landed in a host window.
+      let restored = false;
       try {
         const zot = resolveZotero();
         if (zot?.Zocrates) {
@@ -15513,28 +15515,34 @@ if (windowToggleBtn) {
           delete zot.Zocrates._detachedInitialState;
         }
 
-        let wm = Components.classes["@mozilla.org/appshell/window-mediator;1"]
-          .getService(Components.interfaces.nsIWindowMediator);
-        let mainWin = wm.getMostRecentWindow("navigator:browser");
-        if (mainWin) {
-          let sidebar = mainWin.document.getElementById("zocrates-sidebar");
-          let splitter = mainWin.document.getElementById("zocrates-splitter");
-          let toggleBtn = mainWin.document.getElementById("zocrates-toolbar-btn");
-          if (sidebar) {
-            sidebar.hidden = false;
-            if (splitter) splitter.hidden = false;
-            if (toggleBtn) toggleBtn.setAttribute("data-active", "true");
+        // Exclude this detached window so openSidebar resolves the embedded host.
+        const hostWin = zot?.Zocrates?.openSidebar ? zot.Zocrates.openSidebar(window) : null;
+        const hostDoc = hostWin?.document;
+        let sidebar = hostDoc ? hostDoc.getElementById("zocrates-sidebar") : null;
+        if (sidebar) {
+          sidebar.hidden = false;
+          let splitter = hostDoc.getElementById("zocrates-splitter");
+          if (splitter) splitter.hidden = false;
 
-            let iframe = sidebar.querySelector("#zocrates-iframe") || sidebar.querySelector("iframe");
-            if (iframe && iframe.contentWindow && typeof iframe.contentWindow.syncFromDetachedState === "function") {
-              iframe.contentWindow.syncFromDetachedState(snapshotDetachedState());
+          let iframe = sidebar.querySelector("#zocrates-iframe") || sidebar.querySelector("iframe");
+          if (iframe && iframe.contentWindow) {
+            const state = snapshotDetachedState();
+            if (typeof iframe.contentWindow.applyPendingDetachedState === "function") {
+              iframe.contentWindow.applyPendingDetachedState(state);
+            } else if (typeof iframe.contentWindow.syncFromDetachedState === "function") {
+              iframe.contentWindow.syncFromDetachedState(state);
             }
           }
+          restored = !sidebar.hidden;
         }
       } catch (err) {
         console.error("Zocrates: failed to restore sidebar:", err);
       }
-      window.close();
+      if (restored) {
+        window.close();
+      } else {
+        console.warn("Zocrates: Reattach failed; keeping the detached window open.");
+      }
     } else {
       // Detach: Open standalone window, and hide embedded sidebar
       try {
@@ -15680,6 +15688,21 @@ function syncFromDetachedState(state) {
 }
 window.syncFromDetachedState = syncFromDetachedState;
 
+// Defer applying cross-window state until the initial session load settles, so a
+// late-resolving loadSessions() cannot clobber the restored session/context.
+function applyPendingDetachedState(state) {
+  if (!state) return;
+  const apply = () => { try { syncFromDetachedState(state); } catch (e) {} };
+  try {
+    if (_loadSessionsPromise && typeof _loadSessionsPromise.then === "function") {
+      _loadSessionsPromise.then(apply).catch(apply);
+      return;
+    }
+  } catch (e) {}
+  apply();
+}
+window.applyPendingDetachedState = applyPendingDetachedState;
+
 window.addEventListener("focus", () => {
   loadSavedTheme();
   loadSavedFontSize();
@@ -15695,7 +15718,9 @@ window.addEventListener("focus", () => {
         if (zot?.Zocrates?._detachedState) {
           const detachedState = zot.Zocrates._detachedState;
           delete zot.Zocrates._detachedState;
-          if (typeof window.syncFromDetachedState === "function") {
+          if (typeof window.applyPendingDetachedState === "function") {
+            window.applyPendingDetachedState(detachedState);
+          } else if (typeof window.syncFromDetachedState === "function") {
             window.syncFromDetachedState(detachedState);
           }
         } else {
