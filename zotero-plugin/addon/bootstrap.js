@@ -849,11 +849,47 @@ function injectItemContextMenu(window) {
 // Sidebar Injection
 // ---------------------------------------------------------------------------
 
+// Single-instance sidebar: at most one main window hosts the embedded sidebar.
+function getSidebarHostWindow(excludeWindow) {
+  try {
+    let windows = (typeof Zotero !== "undefined" && typeof Zotero.getMainWindows === "function")
+      ? Zotero.getMainWindows()
+      : [];
+    if ((!windows || windows.length === 0) && typeof Services !== "undefined" && Services.wm && typeof Services.wm.getEnumerator === "function") {
+      let wm = Services.wm.getEnumerator("navigator:browser");
+      let list = [];
+      while (wm && wm.hasMoreElements()) list.push(wm.getNext());
+      if (list.length > 0) windows = list;
+    }
+    for (const win of windows) {
+      if (!win || win === excludeWindow || win.closed) continue;
+      try {
+        if (win.document && win.document.getElementById("zocrates-sidebar")) return win;
+      } catch (e) {}
+    }
+  } catch (e) {}
+  return null;
+}
+
+function removeSidebarFromWindow(win) {
+  try {
+    const d = win && win.document;
+    if (!d) return;
+    const sb = d.getElementById("zocrates-sidebar");
+    if (sb) sb.remove();
+    const sp = d.getElementById("zocrates-splitter");
+    if (sp) sp.remove();
+  } catch (e) {}
+}
+
 function injectSidebar(window) {
   let doc = window.document;
 
   // Already injected?
   if (doc.getElementById("zocrates-sidebar")) return;
+
+  // Single-instance guard: never create a second sidebar in another window.
+  if (getSidebarHostWindow(window)) return;
 
   // Find the main horizontal layout that holds the three-pane view.
   // We append after #zotero-context-pane (the rightmost pane) so our
@@ -906,6 +942,24 @@ function injectSidebar(window) {
   iframe.style.cssText = "border: none; width: 100%; height: 100%;";
 
   sidebarBox.appendChild(iframe);
+
+  // Deliver any pending cross-window state once the iframe has loaded. Errors are
+  // ignored silently: the sidebar must never fail to mount because of state sync.
+  try {
+    iframe.addEventListener("load", function () {
+      try {
+        const z = (typeof Zotero !== "undefined" && Zotero) ? Zotero.Zocrates : null;
+        const cw = iframe.contentWindow;
+        if (!z || !cw) return;
+        if (z._detachedState && typeof cw.syncFromDetachedState === "function") {
+          const st = z._detachedState;
+          delete z._detachedState;
+          z._detachedNeedsRefresh = false;
+          cw.syncFromDetachedState(st);
+        }
+      } catch (e) {}
+    }, { once: true });
+  } catch (e) {}
 
   container.appendChild(splitter);
   container.appendChild(sidebarBox);
@@ -972,7 +1026,6 @@ function toggleSidebar(window) {
   let doc = window.document;
   let sidebar = doc.getElementById("zocrates-sidebar");
   let splitter = doc.getElementById("zocrates-splitter");
-  if (!sidebar || !splitter) return;
 
   // If a detached window exists, focus it instead of showing the embedded sidebar
   let detachedWin = getDetachedWindow();
@@ -982,11 +1035,48 @@ function toggleSidebar(window) {
     } catch (e) {
       Zotero.debug("Zocrates: failed to focus detached window: " + e);
     }
-    sidebar.hidden = true;
-    splitter.hidden = true;
+    if (sidebar) sidebar.hidden = true;
+    if (splitter) splitter.hidden = true;
     try {
       if (typeof Services !== "undefined" && Services.obs) {
         Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "hidden");
+      }
+    } catch (eVis) {}
+    return;
+  }
+
+  // Single-instance sidebar: this window does not host the sidebar, so either move
+  // the single sidebar here (carrying session/context/draft state) or inject it.
+  if (!sidebar || !splitter) {
+    let hostWin = getSidebarHostWindow(window);
+    if (hostWin) {
+      try {
+        const hostSidebar = hostWin.document.getElementById("zocrates-sidebar");
+        const hostIframe = hostSidebar && hostSidebar.querySelector("iframe");
+        const cw = hostIframe && hostIframe.contentWindow;
+        const snap = (cw && typeof cw.snapshotDetachedState === "function") ? cw.snapshotDetachedState() : null;
+        if (snap && typeof Zotero !== "undefined" && Zotero.Zocrates) {
+          if (snap.sessionId) Zotero.Zocrates._activeSessionId = snap.sessionId;
+          Zotero.Zocrates._detachedState = snap;
+          Zotero.Zocrates._detachedNeedsRefresh = true;
+        }
+      } catch (e) {}
+      removeSidebarFromWindow(hostWin);
+      // Refresh the old host window's toolbar button indicator.
+      try {
+        const hostBtn = hostWin.document.getElementById("zocrates-toolbar-btn");
+        if (hostBtn) hostBtn.setAttribute("data-active", "false");
+      } catch (e) {}
+    }
+    injectSidebar(window);
+    sidebar = doc.getElementById("zocrates-sidebar");
+    splitter = doc.getElementById("zocrates-splitter");
+    if (!sidebar || !splitter) return;
+    sidebar.hidden = false;
+    splitter.hidden = false;
+    try {
+      if (typeof Services !== "undefined" && Services.obs) {
+        Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "visible");
       }
     } catch (eVis) {}
     return;
@@ -2833,7 +2923,9 @@ function mountSidebars() {
   Zotero.Zocrates._pendingSidebarWindows = new Set();
   for (const win of pending) {
     try {
-      if (win && !win.closed) injectSidebar(win);
+      if (!win || win.closed) continue;
+      injectSidebar(win);
+      if (win.document.getElementById("zocrates-sidebar")) break;
     } catch (e) {
       Zotero.debug("Zocrates: Error mounting deferred sidebar: " + e);
     }
