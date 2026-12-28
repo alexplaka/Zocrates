@@ -76,7 +76,13 @@ var ReaderContext = {
 
       // Locate the open reader for this parent attachment if available
       let reader = (Zotero.Reader?._readers || []).find(r => r.itemID === item.parentID) ||
-                   (typeof Zotero.Reader?.getByTabID === "function" && typeof Zotero_Tabs !== "undefined" ? Zotero.Reader.getByTabID(Zotero_Tabs.selectedID) : null);
+                   (typeof Zotero.Reader?.getByTabID === "function" &&
+                    typeof Zotero_Tabs !== "undefined" &&
+                    (typeof Zotero_Tabs.selectedType === "string"
+                       ? Zotero_Tabs.selectedType === "reader"
+                       : Zotero_Tabs.selectedID !== "zotero-pane")
+                      ? Zotero.Reader.getByTabID(Zotero_Tabs.selectedID)
+                      : null);
 
       // Attempt to retrieve updated crop with retry loop to absorb reader canvas render / debounce
       let rawDataUrl = null;

@@ -4641,8 +4641,21 @@ function readSelectedItemsNow() {
   try {
     const pane = resolveZoteroPane();
     if (!pane) return [];
-    // Try itemsView first (more direct), then the pane wrapper
-    const items = pane.itemsView?.getSelectedItems?.() || pane.getSelectedItems?.() || [];
+    // Prefer the active library view's items view (Zotero 11), then the pane wrapper
+    let items = [];
+    let usedLibraryView = false;
+    try {
+      if (pane.libraryView?.itemsView?.getSelectedItems) {
+        items = pane.libraryView.itemsView.getSelectedItems() || [];
+        usedLibraryView = true;
+      }
+    } catch (e) {}
+    if (!usedLibraryView && pane.itemsView?.getSelectedItems) {
+      try { items = pane.itemsView.getSelectedItems() || []; } catch (e) {}
+    }
+    if (!usedLibraryView && typeof pane.getSelectedItems === "function") {
+      try { items = pane.getSelectedItems() || []; } catch (e) {}
+    }
     
     // Map attachments to parent items and de-duplicate by key
     const mappedItems = [];
@@ -4699,18 +4712,25 @@ function setupTreeClickListener() {
   if (clickListenerAttached) return;
   try {
     const parentDoc = window.parent?.document;
-    if (!parentDoc) return;
-    const treeEl = parentDoc.getElementById("zotero-items-tree");
-    if (!treeEl) return;
+    if (!parentDoc || typeof parentDoc.addEventListener !== "function") return;
 
-    _treeClickHandler = () => {
+    _treeClickHandler = (event) => {
+      try {
+        const target = event && event.target;
+        if (!target || typeof target.closest !== "function") return;
+        if (!target.closest("#zotero-items-tree, #zotero-items-pane, .zotero-items-tree, .zotero-items-pane")) return;
+      } catch (e) {
+        return;
+      }
       console.log("Zocrates: library tree clicked, resetting manual closes");
       if (!isStickyMode) {
         removedKeys.clear();
       }
       lastActiveKeysStr = ""; // Force poll to re-read and apply selection
     };
-    treeEl.addEventListener("click", _treeClickHandler);
+    // Capture-phase listener on the parent document so it survives Zotero 11's
+    // per-view item tree destruction/recreation and covers every library tab.
+    parentDoc.addEventListener("click", _treeClickHandler, true);
     clickListenerAttached = true;
     console.log("Zocrates: Tree click listener attached successfully");
   } catch (e) {
@@ -4793,6 +4813,13 @@ function resolveZoteroPane() {
   } catch (e) {}
 
   try {
+    const pane = zot?.getActiveZoteroPane?.();
+    if (pane) {
+      return pane;
+    }
+  } catch (e) {}
+
+  try {
     const mainWin = zot?.getMainWindow?.();
     if (mainWin && mainWin.ZoteroPane) {
       return mainWin.ZoteroPane;
@@ -4810,13 +4837,6 @@ function resolveZoteroPane() {
           return win.ZoteroPane;
         }
       }
-    }
-  } catch (e) {}
-
-  try {
-    const pane = zot?.getActiveZoteroPane?.();
-    if (pane) {
-      return pane;
     }
   } catch (e) {}
 
@@ -15485,7 +15505,9 @@ if (windowToggleBtn) {
 
   windowToggleBtn.addEventListener("click", () => {
     if (isDetached) {
-      // Reattach: Restore embedded sidebar, and close standalone window
+      // Reattach: Restore embedded sidebar, and close standalone window only if
+      // the restore actually landed in a host window.
+      let restored = false;
       try {
         const zot = resolveZotero();
         if (zot?.Zocrates) {
@@ -15493,28 +15515,34 @@ if (windowToggleBtn) {
           delete zot.Zocrates._detachedInitialState;
         }
 
-        let wm = Components.classes["@mozilla.org/appshell/window-mediator;1"]
-          .getService(Components.interfaces.nsIWindowMediator);
-        let mainWin = wm.getMostRecentWindow("navigator:browser");
-        if (mainWin) {
-          let sidebar = mainWin.document.getElementById("zocrates-sidebar");
-          let splitter = mainWin.document.getElementById("zocrates-splitter");
-          let toggleBtn = mainWin.document.getElementById("zocrates-toolbar-btn");
-          if (sidebar) {
-            sidebar.hidden = false;
-            if (splitter) splitter.hidden = false;
-            if (toggleBtn) toggleBtn.setAttribute("data-active", "true");
+        // Exclude this detached window so openSidebar resolves the embedded host.
+        const hostWin = zot?.Zocrates?.openSidebar ? zot.Zocrates.openSidebar(window) : null;
+        const hostDoc = hostWin?.document;
+        let sidebar = hostDoc ? hostDoc.getElementById("zocrates-sidebar") : null;
+        if (sidebar) {
+          sidebar.hidden = false;
+          let splitter = hostDoc.getElementById("zocrates-splitter");
+          if (splitter) splitter.hidden = false;
 
-            let iframe = sidebar.querySelector("#zocrates-iframe") || sidebar.querySelector("iframe");
-            if (iframe && iframe.contentWindow && typeof iframe.contentWindow.syncFromDetachedState === "function") {
-              iframe.contentWindow.syncFromDetachedState(snapshotDetachedState());
+          let iframe = sidebar.querySelector("#zocrates-iframe") || sidebar.querySelector("iframe");
+          if (iframe && iframe.contentWindow) {
+            const state = snapshotDetachedState();
+            if (typeof iframe.contentWindow.applyPendingDetachedState === "function") {
+              iframe.contentWindow.applyPendingDetachedState(state);
+            } else if (typeof iframe.contentWindow.syncFromDetachedState === "function") {
+              iframe.contentWindow.syncFromDetachedState(state);
             }
           }
+          restored = !sidebar.hidden;
         }
       } catch (err) {
         console.error("Zocrates: failed to restore sidebar:", err);
       }
-      window.close();
+      if (restored) {
+        window.close();
+      } else {
+        console.warn("Zocrates: Reattach failed; keeping the detached window open.");
+      }
     } else {
       // Detach: Open standalone window, and hide embedded sidebar
       try {
@@ -15660,6 +15688,36 @@ function syncFromDetachedState(state) {
 }
 window.syncFromDetachedState = syncFromDetachedState;
 
+// Defer applying cross-window state until the initial session load settles, so a
+// late-resolving loadSessions() cannot clobber the restored session/context.
+function applyPendingDetachedState(state) {
+  if (!state) return;
+  const apply = () => { try { syncFromDetachedState(state); } catch (e) {} };
+  try {
+    if (_loadSessionsPromise && typeof _loadSessionsPromise.then === "function") {
+      _loadSessionsPromise.then(apply).catch(apply);
+      return;
+    }
+  } catch (e) {}
+  apply();
+}
+window.applyPendingDetachedState = applyPendingDetachedState;
+
+// Consume any pending cross-window state written by bootstrap (sidebar move or
+// detached-window handoff) once the initial session load has settled, so the
+// restore never depends on the iframe load event or a later focus event.
+function consumePendingDetachedState() {
+  try {
+    const z = resolveZotero()?.Zocrates;
+    if (!z || !z._detachedState) return;
+    const st = z._detachedState;
+    delete z._detachedState;
+    z._detachedNeedsRefresh = false;
+    applyPendingDetachedState(st);
+  } catch (e) {}
+}
+window.consumePendingDetachedState = consumePendingDetachedState;
+
 window.addEventListener("focus", () => {
   loadSavedTheme();
   loadSavedFontSize();
@@ -15675,7 +15733,9 @@ window.addEventListener("focus", () => {
         if (zot?.Zocrates?._detachedState) {
           const detachedState = zot.Zocrates._detachedState;
           delete zot.Zocrates._detachedState;
-          if (typeof window.syncFromDetachedState === "function") {
+          if (typeof window.applyPendingDetachedState === "function") {
+            window.applyPendingDetachedState(detachedState);
+          } else if (typeof window.syncFromDetachedState === "function") {
             window.syncFromDetachedState(detachedState);
           }
         } else {
@@ -15837,6 +15897,9 @@ window.addEventListener("unload", () => {
     try {
       const parentDoc = window.parent?.document;
       if (parentDoc) {
+        if (typeof parentDoc.removeEventListener === "function") {
+          parentDoc.removeEventListener("click", _treeClickHandler, true);
+        }
         const treeEl = parentDoc.getElementById("zotero-items-tree");
         if (treeEl) treeEl.removeEventListener("click", _treeClickHandler);
       }
@@ -15915,7 +15978,13 @@ if (isDetached) {
 if (typeof module === "undefined") {
   installActivityListeners();
   _backendPollingEnabled = true;
-  loadSessions();
+  if (isDetached) {
+    loadSessions();
+  } else {
+    // Apply any state handed off by a sidebar move once the initial session
+    // load has settled (independent of the iframe load event).
+    loadSessions().then(consumePendingDetachedState).catch(consumePendingDetachedState);
+  }
   loadNotifications();
   checkBackendStatus();
   // Phase 7 onboarding: mount-time state read (restart recovery / reload

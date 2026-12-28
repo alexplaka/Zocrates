@@ -186,27 +186,38 @@ function startup(data, reason) {
       Zotero.debug("Zocrates: retryBackendLaunch error: " + e);
     }
   };
-  Zotero.Zocrates.openSidebar = function() {
-    let detachedWin = getDetachedWindow();
+  // `excludeWindow` lets the detached window (running a Reattach) resolve the
+  // embedded host instead of matching itself as the detached window.
+  Zotero.Zocrates.openSidebar = function(excludeWindow) {
+    let detachedWin = getDetachedWindow(excludeWindow);
     if (detachedWin && !detachedWin.closed) {
-      detachedWin.focus();
-      return;
+      try { detachedWin.focus(); } catch (e) {}
+      return detachedWin;
     }
-    let wm = Services.wm.getMostRecentWindow("navigator:browser");
-    if (!wm) return;
-    let sidebar = wm.document.getElementById("zocrates-sidebar");
-    let splitter = wm.document.getElementById("zocrates-splitter");
-    if (sidebar && sidebar.hidden) {
-      sidebar.hidden = false;
-      if (splitter) splitter.hidden = false;
-      let btn = wm.document.getElementById("zocrates-toolbar-btn");
-      if (btn) btn.setAttribute("data-active", "true");
-      try {
-        if (typeof Services !== "undefined" && Services.obs) {
-          Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "visible");
-        }
-      } catch (eVis) {}
+    // Prefer the window that already hosts the single sidebar; only fall back to
+    // the most recent window when no window hosts it.
+    let wm = getSidebarHostWindow();
+    if (!wm) {
+      try { wm = Services.wm.getMostRecentWindow("navigator:browser"); } catch (e) {}
+      if (!wm || wm.closed) return null;
+      try { injectSidebar(wm); } catch (e) {}
     }
+    try {
+      let sidebar = wm.document.getElementById("zocrates-sidebar");
+      let splitter = wm.document.getElementById("zocrates-splitter");
+      if (sidebar && sidebar.hidden) {
+        sidebar.hidden = false;
+        if (splitter) splitter.hidden = false;
+        try {
+          if (typeof Services !== "undefined" && Services.obs) {
+            Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "visible");
+          }
+        } catch (eVis) {}
+      }
+    } catch (e) {}
+    refreshToolbarButtonActiveStates();
+    try { wm.focus(); } catch (e) {}
+    return wm;
   };
   Zotero.Zocrates.addSnippetToContext = function(snippet) {
     if (Zotero.Zocrates.snippetSubscribers) {
@@ -230,7 +241,7 @@ function startup(data, reason) {
 
   // Load item pane section helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/itemPane.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/itemPane.js", Zotero.Zocrates);
     if (Zotero.Zocrates.ZocratesItemPane) {
       Zotero.Zocrates.ZocratesItemPane.register();
     }
@@ -240,21 +251,21 @@ function startup(data, reason) {
 
   // Load batch converter helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/batchConverter.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/batchConverter.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading batchConverter.js: " + e);
   }
 
   // Load info modal helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/infoModal.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/infoModal.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading infoModal.js: " + e);
   }
 
   // Load auto converter helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/autoConverter.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/autoConverter.js", Zotero.Zocrates);
     if (Zotero.Zocrates.AutoConverter) {
       Zotero.Zocrates.AutoConverter.init();
     }
@@ -264,14 +275,14 @@ function startup(data, reason) {
 
   // Load scholar import helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/scholarImport.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/scholarImport.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading scholarImport.js: " + e);
   }
 
   // Load reader context helper
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/readerContext.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/readerContext.js", Zotero.Zocrates);
     if (Zotero.Zocrates.ReaderContext) {
       Zotero.Zocrates.ReaderContext.init();
     }
@@ -285,7 +296,7 @@ function startup(data, reason) {
 
   // Load deterministic port offset helper (Python/JS parity formula)
   try {
-    Services.scriptloader.loadSubScript(rootURI + "lib/portOffset.js", Zotero.Zocrates);
+    loadZocratesSubScript(rootURI + "lib/portOffset.js", Zotero.Zocrates);
   } catch (e) {
     Zotero.debug("Zocrates: Error loading portOffset.js: " + e);
   }
@@ -415,6 +426,21 @@ function onMainWindowUnload({ window }) {
 // UI Injection
 // ---------------------------------------------------------------------------
 
+// Version-safe sub-script loading: Zotero 11 disallows loadSubScript on some
+// principals and prefers loadSubScriptWithOptions({ target, allowUnsafeURL }).
+function loadZocratesSubScript(url, target) {
+  try {
+    if (typeof Services !== "undefined" && Services.scriptloader &&
+        typeof Services.scriptloader.loadSubScriptWithOptions === "function") {
+      Services.scriptloader.loadSubScriptWithOptions(url, { target, allowUnsafeURL: true });
+      return;
+    }
+  } catch (e) {
+    try { Zotero.debug("Zocrates: loadSubScriptWithOptions failed, falling back: " + e); } catch (_) {}
+  }
+  Services.scriptloader.loadSubScript(url, target);
+}
+
 function addToWindow(window) {
   let doc = window.document;
 
@@ -443,6 +469,7 @@ function addToWindow(window) {
   // overlays it, and the error card + Retry appear if the launch fails). On
   // readiness the done event reloads the iframe if the resolved port differs.
   maybeInjectSidebar(window);
+  refreshToolbarButtonActiveStates();
 
   // ---- Tab session restore hook for network graph ----
   if (window.Zotero_Tabs && window.Zotero_Tabs.tabHooks) {
@@ -679,15 +706,14 @@ function injectToolbarButton(window) {
     btn.className = "zotero-tb-button";
     btn.setAttribute("data-status", currentStatus.status);
     btn.setAttribute("tooltiptext", `Toggle Zocrates Sidebar (Local Backend: ${currentStatus.label})`);
-    btn.setAttribute("data-active", "true");
+    let initialSidebar = doc.getElementById("zocrates-sidebar");
+    btn.setAttribute("data-active", (getDetachedWindow() || (initialSidebar && !initialSidebar.hidden)) ? "true" : "false");
     btn.setAttribute("image", "chrome://zocrates/content/icons/icon-toggle.png");
 
     btn.addEventListener("command", (e) => {
       e.stopPropagation();
       toggleSidebar(window);
-      let detachedWin = getDetachedWindow();
-      let sidebar = doc.getElementById("zocrates-sidebar");
-      btn.setAttribute("data-active", detachedWin || (sidebar && !sidebar.hidden) ? "true" : "false");
+      refreshToolbarButtonActiveStates();
     });
 
     // Insert next to the Sync button if found, otherwise append to toolbar.
@@ -715,6 +741,24 @@ function injectToolbarButton(window) {
 // Context Menu Injection (zotero-itemmenu)
 // ---------------------------------------------------------------------------
 
+function zocratesSelectedItemsForWindow(win) {
+  try {
+    const pane = win && win.ZoteroPane;
+    if (!pane) return [];
+    // Zotero 11: per-tab library views; prefer the active view's items view
+    try {
+      if (pane.libraryView && pane.libraryView.itemsView &&
+          typeof pane.libraryView.itemsView.getSelectedItems === "function") {
+        return pane.libraryView.itemsView.getSelectedItems() || [];
+      }
+    } catch (e) {}
+    if (typeof pane.getSelectedItems === "function") return pane.getSelectedItems() || [];
+    return [];
+  } catch (e) {
+    return [];
+  }
+}
+
 function injectItemContextMenu(window) {
   let doc = window.document;
   let itemMenu = doc.getElementById("zotero-itemmenu");
@@ -734,7 +778,7 @@ function injectItemContextMenu(window) {
   miDatalab.id = "zocrates-itemmenu-datalab";
   miDatalab.setAttribute("label", "Convert with Datalab (Cloud)...");
   miDatalab.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "datalab", { window });
     }
@@ -746,7 +790,7 @@ function injectItemContextMenu(window) {
   miDocling.id = "zocrates-itemmenu-docling";
   miDocling.setAttribute("label", "Convert with Docling (Local)...");
   miDocling.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "docling_local", { window });
     }
@@ -758,7 +802,7 @@ function injectItemContextMenu(window) {
   miMarkitdown.id = "zocrates-itemmenu-markitdown";
   miMarkitdown.setAttribute("label", "Convert with MarkItDown (Local)...");
   miMarkitdown.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.startBatchConvert(items, "markitdown", { window });
     }
@@ -774,7 +818,7 @@ function injectItemContextMenu(window) {
   miStatus.id = "zocrates-itemmenu-status";
   miStatus.setAttribute("label", "Check Conversion Status...");
   miStatus.addEventListener("command", () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     if (Zotero.Zocrates && Zotero.Zocrates.BatchConverter) {
       Zotero.Zocrates.BatchConverter.checkConversionStatus(items, window);
     }
@@ -785,7 +829,7 @@ function injectItemContextMenu(window) {
 
   // Toggle visibility on popupshowing
   let onPopupShowing = () => {
-    let items = window.ZoteroPane ? window.ZoteroPane.getSelectedItems() : [];
+    let items = zocratesSelectedItemsForWindow(window);
     let hasValidSelection = items && items.length > 0 && items.some(item => {
       if (!item) return false;
       if (typeof item.isAttachment === "function" && item.isAttachment()) return true;
@@ -804,11 +848,77 @@ function injectItemContextMenu(window) {
 // Sidebar Injection
 // ---------------------------------------------------------------------------
 
+// Enumerate live Zotero main windows (Zotero 10/11 compatible).
+function getMainBrowserWindows() {
+  try {
+    let windows = (typeof Zotero !== "undefined" && typeof Zotero.getMainWindows === "function")
+      ? Zotero.getMainWindows()
+      : [];
+    if ((!windows || windows.length === 0) && typeof Services !== "undefined" && Services.wm && typeof Services.wm.getEnumerator === "function") {
+      let wm = Services.wm.getEnumerator("navigator:browser");
+      let list = [];
+      while (wm && wm.hasMoreElements()) list.push(wm.getNext());
+      if (list.length > 0) windows = list;
+    }
+    let live = [];
+    for (const win of windows || []) {
+      if (win && !win.closed) live.push(win);
+    }
+    return live;
+  } catch (e) {}
+  return [];
+}
+
+// Single-instance sidebar: at most one main window hosts the embedded sidebar.
+function getSidebarHostWindow(excludeWindow) {
+  for (const win of getMainBrowserWindows()) {
+    if (win === excludeWindow) continue;
+    try {
+      if (win.document && win.document.getElementById("zocrates-sidebar")) return win;
+    } catch (e) {}
+  }
+  return null;
+}
+
+// Toolbar toggle indicators follow the single sidebar: "active" in every main
+// window while a detached window exists, otherwise only in the window whose
+// embedded sidebar is visible.
+function refreshToolbarButtonActiveStates() {
+  let detachedWin = getDetachedWindow();
+  for (const win of getMainBrowserWindows()) {
+    try {
+      const doc = win && win.document;
+      if (!doc) continue;
+      const btn = doc.getElementById("zocrates-toolbar-btn");
+      if (!btn) continue;
+      let sidebar = null;
+      try { sidebar = doc.getElementById("zocrates-sidebar"); } catch (e) {}
+      btn.setAttribute("data-active", (detachedWin || (sidebar && !sidebar.hidden)) ? "true" : "false");
+    } catch (e) {}
+  }
+}
+
+function removeSidebarFromWindow(win) {
+  try {
+    const d = win && win.document;
+    if (!d) return;
+    const sb = d.getElementById("zocrates-sidebar");
+    if (sb) sb.remove();
+    const sp = d.getElementById("zocrates-splitter");
+    if (sp) sp.remove();
+  } catch (e) {}
+}
+
 function injectSidebar(window) {
   let doc = window.document;
 
   // Already injected?
   if (doc.getElementById("zocrates-sidebar")) return;
+
+  // Single-instance guard: never create a second sidebar in another window, and
+  // never resurrect the embedded sidebar while a detached window owns the UI.
+  if (getSidebarHostWindow(window)) return;
+  if (getDetachedWindow()) return;
 
   // Find the main horizontal layout that holds the three-pane view.
   // We append after #zotero-context-pane (the rightmost pane) so our
@@ -861,34 +971,71 @@ function injectSidebar(window) {
   iframe.style.cssText = "border: none; width: 100%; height: 100%;";
 
   sidebarBox.appendChild(iframe);
+
+  // Deliver any pending cross-window state once the iframe has loaded. Errors are
+  // ignored silently: the sidebar must never fail to mount because of state sync.
+  try {
+    iframe.addEventListener("load", function () {
+      try {
+        const z = (typeof Zotero !== "undefined" && Zotero) ? Zotero.Zocrates : null;
+        const cw = iframe.contentWindow;
+        if (!z || !cw) return;
+        if (z._detachedState && (typeof cw.applyPendingDetachedState === "function" || typeof cw.syncFromDetachedState === "function")) {
+          const st = z._detachedState;
+          delete z._detachedState;
+          z._detachedNeedsRefresh = false;
+          if (typeof cw.applyPendingDetachedState === "function") {
+            cw.applyPendingDetachedState(st);
+          } else {
+            cw.syncFromDetachedState(st);
+          }
+        }
+      } catch (e) {}
+    }, { once: true });
+  } catch (e) {}
+
   container.appendChild(splitter);
   container.appendChild(sidebarBox);
 }
 
 /**
  * Locate the horizontal box container that holds Zotero's three-pane layout.
- * We try multiple selectors for robustness across Zotero versions.
+ * We try multiple selectors for robustness across Zotero versions (Zotero 11
+ * nests #zotero-items-pane inside a <library-view>, so that node is never a
+ * safe injection point).
  */
 function findLayoutContainer(doc) {
+  // Never inject inside a <library-view> (Zotero 11 per-tab library views).
+  const rejectLibraryView = (node) => {
+    try {
+      if (node && node.closest && node.closest("library-view")) return null;
+    } catch (e) {}
+    return node;
+  };
+
   // Strategy 1: Find #zotero-context-pane (right details pane) and use its parent
   let contextPane = doc.getElementById("zotero-context-pane");
   if (contextPane && contextPane.parentNode) {
-    return contextPane.parentNode;
+    let container = rejectLibraryView(contextPane.parentNode);
+    if (container) return container;
   }
 
-  // Strategy 2: Find #zotero-items-pane and use its parent
+  // Strategy 2: Find #zotero-items-pane and use its parent (Zotero 10 layout; on
+  // Zotero 11 it lives inside <library-view>, so it is rejected there)
   let itemsPane = doc.getElementById("zotero-items-pane");
   if (itemsPane && itemsPane.parentNode) {
-    return itemsPane.parentNode;
+    let container = rejectLibraryView(itemsPane.parentNode);
+    if (container) return container;
   }
 
-  // Strategy 3: Find the main-pane container
+  // Strategy 3: Find the main-pane container (last resort; absent in Zotero 11)
   let mainPane = doc.getElementById("main-pane");
   if (mainPane) {
     // Look for the first hbox child that contains the pane layout
     let hbox = mainPane.querySelector("hbox");
-    if (hbox) return hbox;
-    return mainPane;
+    let container = hbox ? rejectLibraryView(hbox) : null;
+    if (container) return container;
+    return rejectLibraryView(mainPane);
   }
 
   return null;
@@ -898,7 +1045,7 @@ function findLayoutContainer(doc) {
 // Toggle Visibility
 // ---------------------------------------------------------------------------
 
-function getDetachedWindow() {
+function getDetachedWindow(excludeWindow) {
   if (typeof Services === "undefined" || !Services.wm || typeof Services.wm.getEnumerator !== "function") {
     return null;
   }
@@ -906,7 +1053,7 @@ function getDetachedWindow() {
   while (wm.hasMoreElements()) {
     let win = wm.getNext();
     try {
-      if (win && !win.closed && (
+      if (win && !win.closed && win !== excludeWindow && (
           win.isZocratesDetached || 
           (win.location && win.location.href && 
            win.location.href.startsWith("chrome://zocrates/content/sidebar.html") && 
@@ -922,7 +1069,6 @@ function toggleSidebar(window) {
   let doc = window.document;
   let sidebar = doc.getElementById("zocrates-sidebar");
   let splitter = doc.getElementById("zocrates-splitter");
-  if (!sidebar || !splitter) return;
 
   // If a detached window exists, focus it instead of showing the embedded sidebar
   let detachedWin = getDetachedWindow();
@@ -932,11 +1078,62 @@ function toggleSidebar(window) {
     } catch (e) {
       Zotero.debug("Zocrates: failed to focus detached window: " + e);
     }
-    sidebar.hidden = true;
-    splitter.hidden = true;
+    if (sidebar) sidebar.hidden = true;
+    if (splitter) splitter.hidden = true;
     try {
       if (typeof Services !== "undefined" && Services.obs) {
         Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "hidden");
+      }
+    } catch (eVis) {}
+    refreshToolbarButtonActiveStates();
+    return;
+  }
+
+  // Single-instance sidebar: this window does not host the sidebar, so either move
+  // the single sidebar here (carrying session/context/draft state) or inject it.
+  if (!sidebar || !splitter) {
+    // Preflight the target layout before touching the current host, so a window
+    // that cannot host the sidebar never costs us the existing one.
+    let targetContainer = findLayoutContainer(doc);
+    if (!targetContainer) return;
+    let hostWin = getSidebarHostWindow(window);
+    if (hostWin) {
+      let snap = null;
+      try {
+        const hostSidebar = hostWin.document.getElementById("zocrates-sidebar");
+        const hostIframe = hostSidebar && hostSidebar.querySelector("iframe");
+        const cw = hostIframe && hostIframe.contentWindow;
+        snap = (cw && typeof cw.snapshotDetachedState === "function") ? cw.snapshotDetachedState() : null;
+      } catch (e) {}
+      // Abort the move rather than destroy a live sidebar we cannot carry over.
+      if (!snap) return;
+      // Never overwrite a newer pending snapshot (e.g. from a just-closed detached window).
+      const z = (typeof Zotero !== "undefined" && Zotero) ? Zotero.Zocrates : null;
+      if (z && !z._detachedState) {
+        if (snap.sessionId) z._activeSessionId = snap.sessionId;
+        z._detachedState = snap;
+        z._detachedNeedsRefresh = true;
+      }
+      removeSidebarFromWindow(hostWin);
+    }
+    injectSidebar(window);
+    sidebar = doc.getElementById("zocrates-sidebar");
+    splitter = doc.getElementById("zocrates-splitter");
+    if (!sidebar || !splitter) {
+      // Injection into the target failed: roll back to the original host.
+      removeSidebarFromWindow(window);
+      if (hostWin && !hostWin.closed) {
+        try { injectSidebar(hostWin); } catch (e) {}
+      }
+      refreshToolbarButtonActiveStates();
+      return;
+    }
+    sidebar.hidden = false;
+    splitter.hidden = false;
+    refreshToolbarButtonActiveStates();
+    try {
+      if (typeof Services !== "undefined" && Services.obs) {
+        Services.obs.notifyObservers(null, "zocrates-sidebar-visibility-changed", "visible");
       }
     } catch (eVis) {}
     return;
@@ -955,14 +1152,18 @@ function toggleSidebar(window) {
     try {
       if (Zotero?.Zocrates?._detachedNeedsRefresh || Zotero?.Zocrates?._detachedState) {
         let iframe = sidebar.querySelector("#zocrates-iframe") || sidebar.querySelector("iframe");
-        if (iframe && iframe.contentWindow && typeof iframe.contentWindow.syncFromDetachedState === "function") {
+        let cw = iframe && iframe.contentWindow;
+        let applyState = (cw && typeof cw.applyPendingDetachedState === "function")
+          ? cw.applyPendingDetachedState.bind(cw)
+          : ((cw && typeof cw.syncFromDetachedState === "function") ? cw.syncFromDetachedState.bind(cw) : null);
+        if (applyState) {
           Zotero.Zocrates._detachedNeedsRefresh = false;
           if (Zotero.Zocrates._detachedState) {
             const detachedState = Zotero.Zocrates._detachedState;
             delete Zotero.Zocrates._detachedState;
-            iframe.contentWindow.syncFromDetachedState(detachedState);
+            applyState(detachedState);
           } else {
-            iframe.contentWindow.syncFromDetachedState({
+            applyState({
               sessionId: Zotero.Zocrates._activeSessionId
             });
           }
@@ -972,6 +1173,7 @@ function toggleSidebar(window) {
       Zotero.debug("Zocrates: toggleSidebar sync error: " + e);
     }
   }
+  refreshToolbarButtonActiveStates();
 }
 
 function generateAuthToken() {
@@ -2519,21 +2721,9 @@ function saveStoredApiKey(keyName, apiKey) {
   const loginMgr = getLoginManager();
   if (loginMgr) {
     try {
-      if (typeof loginMgr.findLogins === "function") {
-        for (const target of targets) {
-          try {
-            const logins = loginMgr.findLogins(hostname, null, target) || [];
-            for (const l of logins) {
-              if (typeof loginMgr.removeLogin === "function") {
-                loginMgr.removeLogin(l);
-              }
-            }
-          } catch (e) {}
-        }
-      }
+      let loginInfo = null;
       if (val) {
         const canonicalTarget = targets[0] || keyName;
-        let loginInfo = null;
         if (typeof Cc !== "undefined" && typeof Ci !== "undefined" && Cc["@mozilla.org/login-manager/loginInfo;1"]) {
           loginInfo = Cc["@mozilla.org/login-manager/loginInfo;1"].createInstance(Ci.nsILoginInfo);
           loginInfo.init(hostname, null, canonicalTarget, canonicalTarget, val, "", "");
@@ -2553,13 +2743,67 @@ function saveStoredApiKey(keyName, apiKey) {
             password: val,
           };
         }
-        if (loginInfo) {
-          if (typeof loginMgr.addLogin === "function") {
-            try { loginMgr.addLogin(loginInfo); } catch (e) {}
-          } else if (typeof loginMgr.addLoginAsync === "function") {
-            loginMgr.addLoginAsync(loginInfo).catch(() => {});
-          }
+      }
+
+      const matchesCurrentKey = (l) => {
+        try {
+          const realm = l && (l.httpRealm || l.username);
+          return !!realm && targets.includes(realm);
+        } catch (e) { return false; }
+      };
+
+      if (typeof loginMgr.searchLoginsAsync === "function") {
+        try {
+          loginMgr.searchLoginsAsync({ origin: hostname }).then(async (logins) => {
+            for (const l of (logins || [])) {
+              if (!matchesCurrentKey(l)) continue;
+              try {
+                if (typeof loginMgr.removeLoginAsync === "function") {
+                  await loginMgr.removeLoginAsync(l);
+                } else if (typeof loginMgr.removeLogin === "function") {
+                  loginMgr.removeLogin(l);
+                }
+              } catch (e) {}
+            }
+            if (loginInfo) {
+              try {
+                if (typeof loginMgr.addLoginAsync === "function") {
+                  await loginMgr.addLoginAsync(loginInfo);
+                } else if (typeof loginMgr.addLogin === "function") {
+                  loginMgr.addLogin(loginInfo);
+                }
+              } catch (e) {}
+            }
+          }).catch(() => {});
+        } catch (e) {}
+      } else if (typeof loginMgr.findLogins === "function") {
+        for (const target of targets) {
+          try {
+            const logins = loginMgr.findLogins(hostname, null, target) || [];
+            for (const l of logins) {
+              if (typeof loginMgr.removeLogin === "function") {
+                loginMgr.removeLogin(l);
+              }
+            }
+          } catch (e) {}
         }
+        if (loginInfo) {
+          try {
+            if (typeof loginMgr.addLoginAsync === "function") {
+              loginMgr.addLoginAsync(loginInfo).catch(() => {});
+            } else if (typeof loginMgr.addLogin === "function") {
+              loginMgr.addLogin(loginInfo);
+            }
+          } catch (e) {}
+        }
+      } else if (loginInfo) {
+        try {
+          if (typeof loginMgr.addLoginAsync === "function") {
+            loginMgr.addLoginAsync(loginInfo).catch(() => {});
+          } else if (typeof loginMgr.addLogin === "function") {
+            loginMgr.addLogin(loginInfo);
+          }
+        } catch (e) {}
       }
     } catch (e) {}
   }
@@ -2572,7 +2816,24 @@ function loadStoredApiKey(keyName) {
   const hostname = "chrome://zocrates";
   const loginMgr = getLoginManager();
 
-  // 1. Check Login Manager first
+  // 1. Check Zotero.Prefs (guaranteed persistent store; always written by saveStoredApiKey)
+  try {
+    if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
+      const prefKeys = getApiKeyPrefKeys(keyName);
+      for (const pk of prefKeys) {
+        const v = Zotero.Prefs.get(pk, true);
+        if (v && typeof v === "string" && v.trim()) {
+          return v.trim();
+        }
+      }
+    }
+  } catch (e) {
+    if (typeof Zotero !== "undefined" && Zotero.debug) {
+      Zotero.debug("Zocrates: Error reading API key from Zotero.Prefs: " + e);
+    }
+  }
+
+  // 2. Check Login Manager as a secondary fallback (Zotero 11 removed findLogins)
   if (loginMgr) {
     try {
       if (typeof loginMgr.findLogins === "function") {
@@ -2590,23 +2851,6 @@ function loadStoredApiKey(keyName) {
       if (typeof Zotero !== "undefined" && Zotero.debug) {
         Zotero.debug("Zocrates: Note reading API key from login manager: " + e);
       }
-    }
-  }
-
-  // 2. Check Zotero.Prefs (guaranteed persistent store)
-  try {
-    if (typeof Zotero !== "undefined" && Zotero.Prefs && typeof Zotero.Prefs.get === "function") {
-      const prefKeys = getApiKeyPrefKeys(keyName);
-      for (const pk of prefKeys) {
-        const v = Zotero.Prefs.get(pk, true);
-        if (v && typeof v === "string" && v.trim()) {
-          return v.trim();
-        }
-      }
-    }
-  } catch (e) {
-    if (typeof Zotero !== "undefined" && Zotero.debug) {
-      Zotero.debug("Zocrates: Error reading API key from Zotero.Prefs: " + e);
     }
   }
 
@@ -2769,7 +3013,9 @@ function mountSidebars() {
   Zotero.Zocrates._pendingSidebarWindows = new Set();
   for (const win of pending) {
     try {
-      if (win && !win.closed) injectSidebar(win);
+      if (!win || win.closed) continue;
+      injectSidebar(win);
+      if (win.document.getElementById("zocrates-sidebar")) break;
     } catch (e) {
       Zotero.debug("Zocrates: Error mounting deferred sidebar: " + e);
     }

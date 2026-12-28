@@ -53,6 +53,15 @@ var ZocratesItemPane = {
     return { ...extraHeaders };
   },
 
+  _getFetchFn(body) {
+    try {
+      const globalObj = (body && (body.documentGlobal || body.ownerGlobal)) ||
+                        (body && body.ownerDocument && body.ownerDocument.defaultView);
+      if (globalObj && typeof globalObj.fetch === "function") return globalObj.fetch.bind(globalObj);
+    } catch (e) {}
+    return typeof fetch === "function" ? fetch : null;
+  },
+
   register() {
     if (!Zotero.ItemPaneManager || typeof Zotero.ItemPaneManager.registerSection !== "function") {
       Zotero.debug("Zocrates: ItemPaneManager not supported in this Zotero version");
@@ -523,7 +532,7 @@ var ZocratesItemPane = {
     loadingDiv.textContent = target.kind === "note" ? "Loading note status..." : "Loading converter status...";
     body.appendChild(loadingDiv);
 
-    let fetchFn = (body.ownerGlobal && body.ownerGlobal.fetch) || (body.ownerDocument && body.ownerDocument.defaultView && body.ownerDocument.defaultView.fetch) || fetch;
+    let fetchFn = this._getFetchFn(body);
 
     try {
       let serverUrl = this.getServerUrl();
@@ -717,7 +726,7 @@ var ZocratesItemPane = {
       let paneInfo = this._activePanes.get(body);
       let shouldRefresh = false;
       let serverUrl = this.getServerUrl();
-      let fetchFn = (body.ownerGlobal && body.ownerGlobal.fetch) || (body.ownerDocument && body.ownerDocument.defaultView && body.ownerDocument.defaultView.fetch) || fetch;
+      let fetchFn = this._getFetchFn(body);
       try {
         let res = await fetchFn(`${serverUrl}/items/ingest`, {
           method: "POST",
@@ -1054,7 +1063,7 @@ var ZocratesItemPane = {
 
           try {
             let serverUrl = this.getServerUrl();
-            let fetchFn = (body.ownerGlobal && body.ownerGlobal.fetch) || (body.ownerDocument && body.ownerDocument.defaultView && body.ownerDocument.defaultView.fetch) || fetch;
+            let fetchFn = this._getFetchFn(body);
             let res = await fetchFn(`${serverUrl}/convert/${targetKey}`, {
               method: "POST",
               headers: this.getAuthHeaders({ "Content-Type": "application/json" }),
