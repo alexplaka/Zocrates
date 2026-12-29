@@ -198,7 +198,7 @@ sequenceDiagram
 
 ## 7. In-Process Zotero Write-Back Engine (`scholarImport.js`)
 
-Zotero 10 enforces transactional integrity for library mutations. Writing to the library must occur inside Zotero's main process with `SystemPrincipal` chrome privileges:
+Zotero 10 and 11 enforce transactional integrity for library mutations. Writing to the library must occur inside Zotero's main process with `SystemPrincipal` chrome privileges:
 
 ### 7.1 Transactional Item Creation
 `scholarImport.js` uses `Zotero.DB.executeTransaction()` to ensure atomic write-back:
