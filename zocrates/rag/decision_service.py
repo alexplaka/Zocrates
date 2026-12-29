@@ -276,23 +276,26 @@ def resolve_laya_device() -> str:
     if not py_bin:
         return "cpu"
 
-    # 1. Probe CUDA execution with an actual tensor operation in an isolated subprocess
-    try:
-        res = subprocess.run(
-            [py_bin, "-c", "import torch; assert torch.cuda.is_available(); (torch.zeros(1).cuda() + 1).item()"],
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-        )
-        if res.returncode == 0:
-            return "cuda"
-        logger.info(
-            "Laya CUDA probe failed (returncode %d); falling back to alternate devices. Output: %s",
-            res.returncode,
-            res.stderr.strip() or res.stdout.strip(),
-        )
-    except Exception as exc:
-        logger.info("Laya CUDA probe timed out or errored: %s", exc)
+    # 1. Probe CUDA execution with an actual tensor operation in an isolated subprocess.
+    # Skipped on macOS: Apple Silicon has no CUDA, and a cold `import torch` there
+    # exceeded the probe timeout, causing MPS-capable Macs to fall back to CPU.
+    if sys.platform != "darwin":
+        try:
+            res = subprocess.run(
+                [py_bin, "-c", "import torch; assert torch.cuda.is_available(); (torch.zeros(1).cuda() + 1).item()"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+            )
+            if res.returncode == 0:
+                return "cuda"
+            logger.info(
+                "Laya CUDA probe failed (returncode %d); falling back to alternate devices. Output: %s",
+                res.returncode,
+                res.stderr.strip() or res.stdout.strip(),
+            )
+        except Exception as exc:
+            logger.info("Laya CUDA probe timed out or errored: %s", exc)
 
     # 2. Probe MPS (Apple Silicon)
     try:
@@ -300,7 +303,7 @@ def resolve_laya_device() -> str:
             [py_bin, "-c", "import torch; assert hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(); (torch.zeros(1).to('mps') + 1).item()"],
             capture_output=True,
             text=True,
-            timeout=3.0,
+            timeout=10.0,
         )
         if res.returncode == 0:
             return "mps"
@@ -313,7 +316,7 @@ def resolve_laya_device() -> str:
             [py_bin, "-c", "import torch; assert hasattr(torch, 'xpu') and torch.xpu.is_available(); (torch.zeros(1).to('xpu') + 1).item()"],
             capture_output=True,
             text=True,
-            timeout=3.0,
+            timeout=10.0,
         )
         if res.returncode == 0:
             return "xpu"

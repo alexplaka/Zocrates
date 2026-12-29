@@ -948,6 +948,12 @@ def load_zocrates_config(zotero_data_dir: Path | str | None = None) -> dict:
                 if "vlm_max_images_per_doc" not in loaded:
                     loaded["vlm_max_images_per_doc"] = DEFAULT_CONFIG["vlm_max_images_per_doc"]
                     needs_save = True
+                if "vlm_captioning_local_model" not in loaded:
+                    loaded["vlm_captioning_local_model"] = DEFAULT_CONFIG["vlm_captioning_local_model"]
+                    needs_save = True
+                if "vlm_timeout_seconds" not in loaded:
+                    loaded["vlm_timeout_seconds"] = DEFAULT_CONFIG["vlm_timeout_seconds"]
+                    needs_save = True
 
                 # Detect and migrate deprecated compaction keys from disk
                 if "compaction_token_threshold" in loaded and "adaptive_compaction_token_ceiling" not in loaded:

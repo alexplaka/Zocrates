@@ -117,7 +117,7 @@ The `readerContext.js` bridge registers declarative event hooks with Zotero's bu
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│                        Zotero 10 PDF Reader                            │
+│                        Zotero 10/11 PDF Reader                         │
 │  ┌────────────────────────┐         ┌───────────────────────────────┐  │
 │  │   Text Selection       │         │   Area Annotation Box         │  │
 │  │   "Attention weights"  │         │   [Architecture Diagram Crop] │  │
