@@ -240,9 +240,9 @@ Zocrates treats academic attribution and epistemic honesty as an absolute priori
 
 ### System Requirements & Prerequisites
 
-Zocrates operates as an extension inside Zotero and inherits the platform baseline of the **Mozilla Gecko 140 engine** powering Zotero 10, while adding requirements for its local AI agent and hybrid retrieval architecture:
+Zocrates operates as an extension inside Zotero and inherits the platform baseline of the **Mozilla Gecko 140+ engine** powering Zotero 10 and 11, while adding requirements for its local AI agent and hybrid retrieval architecture:
 
-#### 1. Inherited Baseline (Zotero 10 / Mozilla Gecko 140 Engine)
+#### 1. Inherited Baseline (Zotero 10 – 11 / Mozilla Gecko 140+ Engine)
 * **Operating System**:
   * **Windows**: Windows 10 (version 1809+) or Windows 11 (64-bit). *(Windows 7, 8, and 8.1 are strictly unsupported by Mozilla and Python 3.12+)*. 
   * **macOS**: macOS 10.15 (Catalina) or later *(macOS 12.0+ Monterey recommended)*. Apple Silicon (native M-series) or Intel 64-bit.
