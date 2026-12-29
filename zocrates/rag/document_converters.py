@@ -2136,9 +2136,16 @@ class ImageVlmConverter(BaseDocumentConverter):
                     "decorative, blank, or unreadable and returned no description."
                 )
             else:
+                # Report the model that actually served the active provider, not
+                # the cloud primary (which is unrelated when provider == "ollama").
+                failed_model = (
+                    captioner.local_model
+                    if captioner.provider == "ollama"
+                    else captioner.model
+                ) or captioner.model
                 self._errors[item_key] = (
                     f"VLM captioning failed for '{source_path.name}' using "
-                    f"'{captioner.model}' (see backend logs for the provider error)."
+                    f"'{failed_model}' (see backend logs for the provider error)."
                 )
             return None
 
