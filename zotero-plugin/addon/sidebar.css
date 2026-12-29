@@ -4297,7 +4297,7 @@ details.considered-sources li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 6px 16px;
 }
 
 .bootstrap-card-release-link {
